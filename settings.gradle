@@ -1,0 +1,4 @@
+pluginManagement { repositories { maven { url 'https://maven.aliyun.com/repository/central' }; google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositories { maven { url 'https://maven.aliyun.com/repository/google'; content { includeGroupByRegex 'androidx.*'; includeGroupByRegex 'com.android.*' } }; maven { url 'https://maven.aliyun.com/repository/central' }; google(); mavenCentral() } }
+rootProject.name = 'BloomCue'
+include ':app'

@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+**/build/
+local.properties
+*.apk
+.idea/
+*.log
+*.jks
+*.keystore
+.env
+.env.*
+/buildlog.txt
+/check.txt
+/fastlog.txt

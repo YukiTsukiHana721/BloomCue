@@ -1,0 +1,69 @@
+package app.yanbo
+
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+
+data class Clip(val id:String,val title:String,val duration:Long=0,val group:String="",val pos:Long=0,val done:Boolean=false)
+fun changeGroup(clips:List<Clip>,ids:Set<String>,group:String)=
+ clips.map{if(it.id in ids)it.copy(group=group) else it}
+
+fun removeDeleted(clips:List<Clip>,confirmed:Set<String>):List<Clip>{
+ val keys=confirmed.map(::videoKey).toSet()
+ return clips.filterNot{videoKey(it.id) in keys}
+}
+
+fun localDeleteAllowed(page:String,selection:List<Clip>)=page=="*"&&selection.isNotEmpty()
+data class ScanItem(val clip:Clip,val folder:String){
+ val order=natural(clip.title)
+}
+private val mediaId=Regex("""content://media/(?:external|external_primary)/video/media/(\d+)""")
+private val documentId=Regex("""content://com\.android\.providers\.media\.documents/document/video(?:%3[Aa]|:)(\d+)""")
+fun videoKey(id:String):String{
+ val match=mediaId.matchEntire(id)?:documentId.matchEntire(id)?:return id
+ return "media:"+match.groupValues[1]
+}
+fun mergeVideos(current:List<Clip>,selected:List<Clip>,group:String):List<Clip>{
+ val result=current.toMutableList()
+ val indices=current.indices.associateBy{videoKey(current[it].id)}.toMutableMap()
+ for(c in selected){
+  val key=videoKey(c.id)
+  val i=indices[key]
+  if(i==null){
+   indices[key]=result.size
+   result+=c.copy(group=group)
+  }else{
+   val prev=result[i]
+   result[i]=prev.copy(title=c.title,group=group.ifEmpty{prev.group},duration=c.duration.takeIf{it>0}?:prev.duration)
+  }
+ }
+ return result
+}
+
+fun pickerDate(year:Int,zeroBasedMonth:Int,day:Int):LocalDate=LocalDate.of(year,zeroBasedMonth+1,day)
+fun natural(name:String)=Regex("[0-9]+").replace(name.lowercase()){it.value.padStart(16,'0')}
+fun stamp(ms:Long):String{
+ val s=ms.coerceAtLeast(0)/1000
+ return (if(s>=3600)"${s/3600}:" else "")+"%02d:%02d".format(s/60%60,s%60)
+}
+fun study(s:Long)=if(s>=3600)"${s/3600}小时${s/60%60}分钟" else "${s/60}分钟${s%60}秒"
+fun countdown(date:String,today:LocalDate):String{
+ if(date.isEmpty())return "设置目标日期"
+ val n=ChronoUnit.DAYS.between(today,LocalDate.parse(date))
+ return when{n>0->"$n 天";n==0L->"考试加油";else->"已结束"}
+}
+fun choose(menu:List<String>,last:String)=menu.filter{it!=last}.randomOrNull()?:menu.firstOrNull().orEmpty()
+fun mealIndex(hour:Int)=when{hour<10->0;hour<16->1;else->2}
+// The first index is the displayed dish. The rest are the unused dishes in this round.
+fun nextDishes(count:Int,order:List<Int>):List<Int>{
+ require(count>0)
+ if(order.size>1)return order.drop(1)
+ val fresh=(0 until count).shuffled().toMutableList()
+ if(count>1&&fresh.first()==order.firstOrNull())java.util.Collections.swap(fresh,0,1)
+ return fresh
+}
+fun dishOrder(count:Int,saved:String):List<Int>{
+ val order=saved.split(',').mapNotNull{it.toIntOrNull()}
+ if(order.isEmpty()||order.any{it !in 0 until count}||order.distinct().size!=order.size)
+  return nextDishes(count,emptyList())
+ return order
+}

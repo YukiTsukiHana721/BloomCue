@@ -1,0 +1,91 @@
+package app.yanbo
+
+import org.junit.Test
+import org.junit.Assert.assertEquals
+import java.time.LocalDate
+
+class LogicTest{
+ @Test fun dateIsSavedBeforeNavigation(){
+  var stored=""
+  val state=SavedOption(stored){stored=it}
+  var setting by state
+  val home by state
+  setting=pickerDate(2028,1,29).toString()
+  assertEquals("2028-02-29",stored)
+  assertEquals(stored,home)
+  val reloaded by SavedOption(stored){error("unexpected write")}
+  assertEquals("1 天",countdown(reloaded,LocalDate.of(2028,2,28)))
+  assertEquals("2027-12-18",pickerDate(2027,11,18).toString())
+ }
+ @Test fun selectionOnly(){
+  val found=listOf(Clip("1","第一课"),Clip("2","第二课"))
+  assertEquals(emptyList<Clip>(),mergeVideos(emptyList(),emptyList(),"数学"))
+  assertEquals(listOf(Clip("2","第二课",group="数学")),mergeVideos(emptyList(),found.takeLast(1),"数学"))
+ }
+ @Test fun duplicateKeepsProgressAndNotesKey(){
+  val saved=Clip("content://com.android.providers.media.documents/document/video%3A51","课",60000,"英语",24000)
+  val scan=Clip("content://media/external/video/media/51","课")
+  val alt=scan.copy(id="content://media/external_primary/video/media/51")
+  assertEquals(listOf(saved.copy(group="数学")),mergeVideos(listOf(saved),listOf(scan,alt),"数学"))
+  assertEquals(2,mergeVideos(listOf(saved),listOf(scan.copy(id="other")),"数学").size)
+ }
+ @Test fun differentSayingOnRefresh(){
+  assertEquals(30,sayings.map{it.english}.distinct().size)
+  for(entry in sayings){
+   check(entry.chinese.isNotBlank()&&entry.source.isNotBlank())
+   check(entry.english.any{it in 'a'..'z'})
+   check(nextSaying(entry.english)!=entry)
+  }
+  check(nextSaying("旧版谚语") in sayings)
+ }
+ @Test fun dates(){
+  val now=LocalDate.of(2028,2,28)
+  assertEquals("2 天",countdown("2028-03-01",now))
+  assertEquals("考试加油",countdown("2028-02-28",now))
+  assertEquals("已结束",countdown("2028-02-27",now))
+  assertEquals("设置目标日期",countdown("",now))
+ }
+ @Test fun order(){
+  assertEquals(listOf("1","2","10"),listOf("10","2","1").sortedBy(::natural))
+ }
+ @Test fun times(){
+  assertEquals("1:01:01",stamp(3661000))
+  assertEquals("1小时1分钟",study(3661))
+ }
+ @Test fun meals(){
+  assertEquals(listOf(0,1,1,2),listOf(9,10,15,16).map(::mealIndex))
+  assertEquals("米饭",choose(listOf("面","米饭"),"面"))
+  assertEquals("",choose(emptyList(),""))
+ }
+ @Test fun dishRoundsAndResume(){
+  var order=dishOrder(40,"")
+  var previous=-1
+  repeat(12){
+   val seen=mutableSetOf<Int>()
+   repeat(40){
+    val current=order.first()
+    check(current!=previous&&seen.add(current))
+    previous=current
+    assertEquals(order,dishOrder(40,order.joinToString(",")))
+    order=nextDishes(40,order)
+   }
+   assertEquals((0..39).toSet(),seen)
+  }
+  assertEquals(40,dishOrder(40,"300,-1").size)
+ }
+ @Test fun categoryChangesPreserveFileAndProgress(){
+  val a=Clip("a","第一节",50000,"数学",15000)
+  val b=Clip("b","第二节",10000,"数学",10000,true)
+  val moved=changeGroup(listOf(a,b),setOf("a"),"英语")
+  assertEquals(listOf(a.copy(group="英语"),b),moved)
+  val removed=changeGroup(moved,setOf("a","b"),"")
+  assertEquals(listOf(a.copy(group=""),b.copy(group="")),removed)
+ }
+ @Test fun localDeleteIsRestrictedToAllVideos(){
+  val list=listOf(Clip("a","a"),Clip("b","b"))
+  check(!localDeleteAllowed("数学",list)&&!localDeleteAllowed("",list))
+  check(!localDeleteAllowed("*",emptyList())&&localDeleteAllowed("*",list))
+  assertEquals(list,removeDeleted(list,emptySet()))
+  assertEquals(list.takeLast(1),removeDeleted(list,setOf("a")))
+ }
+}
