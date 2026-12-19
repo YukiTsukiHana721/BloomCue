@@ -14,6 +14,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -30,11 +32,26 @@ import androidx.compose.foundation.lazy.grid.*
 import java.time.LocalDate
 import android.content.pm.ActivityInfo
 
+@Composable private fun TabLabel(label:String){
+ val measurer=rememberTextMeasurer()
+ val density=LocalDensity.current
+ val style=LocalTextStyle.current.copy(letterSpacing=0.sp)
+ BoxWithConstraints(contentAlignment=Alignment.Center){
+  val width=constraints.maxWidth
+  val size=remember(label,style,width,density,measurer){
+   fitLineFont(12f,width-2){sp->
+    measurer.measure(label,style.copy(fontSize=sp.sp),softWrap=false,maxLines=1).size.width
+   }
+  }
+  Text(label,style=style,fontSize=size.sp,softWrap=false,maxLines=1)
+ }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 class MainActivity:ComponentActivity(){
  val db by viewModels<Library>()
  var foreground by mutableStateOf(false)
- override fun onStart(){super.onStart();db.refreshSaying()}
+ override fun onStart(){super.onStart();db.refreshSaying();db.updates.checkIfDue()}
  override fun onResume(){super.onResume();foreground=true;db.date()}
  override fun onPause(){foreground=false;super.onPause()}
  override fun onCreate(state:Bundle?){
@@ -91,7 +108,7 @@ class MainActivity:ComponentActivity(){
       SelectionActions(d,pg,selection,selection.size==list.size,
        selectAll={selected=list.map{it.id}.toSet()},cancel={selected=emptySet()})
      }else NavigationBar(tonalElevation=0.dp,containerColor=colors.surface,windowInsets=WindowInsets.navigationBars){
-      tabs.forEachIndexed{i,t->NavigationBarItem(tab==i,{tab=i;back()},{Icon(icons[i],null)},label={Text(t,fontSize=12.sp,letterSpacing=0.sp,maxLines=1)},colors=NavigationBarItemDefaults.colors(indicatorColor=colors.primaryContainer))}
+      tabs.forEachIndexed{i,t->NavigationBarItem(tab==i,{tab=i;back()},{Icon(icons[i],null)},label={TabLabel(t)},colors=NavigationBarItemDefaults.colors(indicatorColor=colors.primaryContainer))}
      }
     }){pad->
      Box(Modifier.fillMaxSize().padding(pad)){
@@ -156,6 +173,7 @@ class MainActivity:ComponentActivity(){
      }
      }
     }
+    if(clip==null)UpdateDialog(d.updates)
     edit?.let{old->
      if(old.isEmpty())NewGroupDialog(d,{edit=null}){edit=null;page=it}
      else PopupBox("管理分类",{edit=null}){

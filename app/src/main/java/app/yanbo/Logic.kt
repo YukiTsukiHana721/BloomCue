@@ -53,6 +53,17 @@ fun countdown(date:String,today:LocalDate):String{
 }
 fun choose(menu:List<String>,last:String)=menu.filter{it!=last}.randomOrNull()?:menu.firstOrNull().orEmpty()
 fun mealIndex(hour:Int)=when{hour<10->0;hour<16->1;else->2}
+// Pick the largest size in quarter-sp steps that fits the actual rendered line.
+fun fitLineFont(maximum:Float,width:Int,measure:(Float)->Int):Float{
+ var low=1
+ var high=(maximum*4).toInt()
+ if(measure(maximum)<=width)return maximum
+ while(low<high){
+  val mid=(low+high+1)/2
+  if(measure(mid/4f)<=width)low=mid else high=mid-1
+ }
+ return low/4f
+}
 // The first index is the displayed dish. The rest are the unused dishes in this round.
 fun nextDishes(count:Int,order:List<Int>):List<Int>{
  require(count>0)

@@ -29,6 +29,7 @@ class SavedOption(initial:String,private val write:(String)->Unit){
 data class Note(val id:Long,val clip:String,val title:String,val body:String="")
 class Library(app:Application):AndroidViewModel(app){
  val prefs=app.getSharedPreferences("library",0)
+ val updates=AppUpdates(app,prefs,viewModelScope)
  private val options=mutableMapOf<String,SavedOption>()
  fun setting(key:String,default:String)=options.getOrPut(key){
   SavedOption(prefs.getString(key,default)?:default){prefs.edit().putString(key,it).apply()}
@@ -38,7 +39,7 @@ class Library(app:Application):AndroidViewModel(app){
   private set
  fun refreshSaying(){
   saying=nextSaying(prefs.getString("lastSaying","").orEmpty())
-  prefs.edit().putString("lastSaying",saying.english).apply()
+  prefs.edit().putString("lastSaying",saying.original).apply()
  }
  val resolver=app.contentResolver
  val dir=app.filesDir

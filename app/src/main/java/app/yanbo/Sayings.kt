@@ -1,6 +1,9 @@
 package app.yanbo
 
-data class Saying(val chinese:String,val english:String,val source:String)
+data class Saying(val chinese:String,val english:String?,val source:String){
+ val original=english?.takeIf{it.isNotBlank()}?:chinese
+ val translation=chinese.takeIf{!english.isNullOrBlank()}
+}
 
 // Editions and links are listed in QUOTES.md.
 val sayings=listOf(
@@ -33,7 +36,13 @@ val sayings=listOf(
  Saying("那天下午，整个世界仿佛一心要为一个男孩变得明媚而温柔。","That afternoon the whole world seemed to devote itself to being perfect and radiantly beautiful and kind to one boy.","伯内特《秘密花园》"),
  Saying("她忘了身在何处，倒在罂粟花丛里，沉沉睡去。","She forgot where she was and fell among the poppies, fast asleep.","鲍姆《绿野仙踪》"),
  Saying("我是自己命运的主人，也是自己灵魂的船长。","I am the master of my fate: I am the captain of my soul.","亨利《不可征服》"),
- Saying("我化作空气离去，向远行的太阳摇动白发。","I depart as air, I shake my white locks at the runaway sun.","惠特曼《自我之歌》")
+ Saying("我化作空气离去，向远行的太阳摇动白发。","I depart as air, I shake my white locks at the runaway sun.","惠特曼《自我之歌》"),
+ Saying("行到水穷处，坐看云起时。",null,"王维《终南别业》"),
+ Saying("明月松间照，清泉石上流。",null,"王维《山居秋暝》"),
+ Saying("星垂平野阔，月涌大江流。",null,"杜甫《旅夜书怀》"),
+ Saying("醉后不知天在水，满船清梦压星河。",null,"唐珙《题龙阳县青草湖》"),
+ Saying("疏影横斜水清浅，暗香浮动月黄昏。",null,"林逋《山园小梅》"),
+ Saying("小楼一夜听春雨，深巷明朝卖杏花。",null,"陆游《临安春雨初霁》")
 )
 
-fun nextSaying(last:String):Saying=sayings.filterNot{it.english==last}.random()
+fun nextSaying(last:String):Saying=sayings.filterNot{it.original==last}.random()

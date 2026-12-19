@@ -50,8 +50,16 @@ import java.time.LocalDate
    Line("首页特效",effect){dialog="首页特效"}
   }
   section("AI 伴学"){Line("API 配置",if(enabled(d))"已启用" else "未启用"){dialog="API 配置"}}
-  section("关于"){Line(context.getString(R.string.app_name),BuildConfig.VERSION_NAME){}}
   Text("播放设置位于播放器右上角的 ⋮ 菜单",Modifier.padding(vertical=14.dp),fontSize=13.sp)
+  section("关于"){
+   Row(Modifier.fillMaxWidth().padding(vertical=13.dp)){
+    Text(context.getString(R.string.app_name),Modifier.weight(1f))
+    Text(BuildConfig.VERSION_NAME,color=MaterialTheme.colorScheme.onSurfaceVariant)
+   }
+   Line("GitHub 仓库",REPOSITORY){openLink(context,REPO_URL)}
+   UpdateControls(d.updates)
+  }
+  Spacer(Modifier.height(16.dp))
  }
  val close={dialog=""}
  when(dialog){

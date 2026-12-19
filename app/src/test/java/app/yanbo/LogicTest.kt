@@ -30,13 +30,28 @@ class LogicTest{
   assertEquals(2,mergeVideos(listOf(saved),listOf(scan.copy(id="other")),"数学").size)
  }
  @Test fun differentSayingOnRefresh(){
-  assertEquals(30,sayings.map{it.english}.distinct().size)
+  assertEquals(sayings.size,sayings.map{it.original}.distinct().size)
   for(entry in sayings){
    check(entry.chinese.isNotBlank()&&entry.source.isNotBlank())
-   check(entry.english.any{it in 'a'..'z'})
-   check(nextSaying(entry.english)!=entry)
+   check(nextSaying(entry.original)!=entry)
   }
   check(nextSaying("旧版谚语") in sayings)
+ }
+ @Test fun quoteLineOrder(){
+  assertEquals(30,sayings.count{it.translation!=null})
+  assertEquals(6,sayings.count{it.translation==null})
+  for(q in sayings){
+   val lines=listOfNotNull(q.original,q.translation)
+   check(lines.all{it.isNotBlank()&&!it.contains('\n')})
+   if(q.english==null)assertEquals(listOf(q.chinese),lines)
+   else assertEquals(listOf(q.english,q.chinese),lines)
+  }
+  assertEquals(null,Saying("山月"," ","出处").translation)
+ }
+ @Test fun fitLinesIndependently(){
+  assertEquals(15f,fitLineFont(15f,310){(it*12).toInt()})
+  assertEquals(7.75f,fitLineFont(15f,310){(it*40).toInt()})
+  assertEquals(13f,fitLineFont(13f,310){(it*20).toInt()})
  }
  @Test fun dates(){
   val now=LocalDate.of(2028,2,28)

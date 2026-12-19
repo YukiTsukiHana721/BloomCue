@@ -11,8 +11,14 @@ android {
   minSdk 26
   targetSdk 35
   testInstrumentationRunner 'app.yanbo.SmokeRunner'
-  versionCode 5
-  versionName "0.4.1"
+  versionCode 11
+  versionName "0.4.7"
+ }
+ buildTypes {
+  release {
+   // Preserve compatibility with installations signed on the original development machine.
+   if (project.hasProperty('useLocalSigningKey')) signingConfig signingConfigs.debug
+  }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }

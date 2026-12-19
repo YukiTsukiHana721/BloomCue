@@ -4,12 +4,16 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -22,6 +26,12 @@ import android.net.Uri
 import kotlinx.coroutines.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.ui.text.style.TextGeometricTransform
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.platform.LocalDensity
 
 @Composable fun Home(d:Library,all:Boolean,toggle:()->Unit,group:(String)->Unit,open:(String)->Unit,files:()->Unit,settings:()->Unit){
  val colors=MaterialTheme.colorScheme
@@ -35,14 +45,7 @@ import androidx.compose.ui.text.style.TextGeometricTransform
     Text(LocalContext.current.getString(R.string.app_name),
      Modifier.padding(vertical=if(short)2.dp else 6.dp),
      fontSize=27.sp,fontWeight=FontWeight.Bold,letterSpacing=(-.5).sp)
-    @Composable fun stat(k:String,v:String){
-     Row(Modifier.fillMaxWidth().clickable(onClick=settings).padding(vertical=if(short)1.dp else 4.dp)){
-      Text(k,Modifier.weight(1f),color=colors.onSurfaceVariant)
-      Text(v,fontWeight=FontWeight.SemiBold,color=colors.primary)
-     }
-    }
-    stat("今日学习",study(d.seconds))
-    if(show=="开")stat("距离考研",countdown(d.targetDate,d.today))
+    StudyStats(study(d.seconds),if(show=="开")countdown(d.targetDate,d.today) else null,short,settings)
     if(quote=="开")DailyQuote(d.saying,short,d::refreshSaying)
     Text(if(c==null||d.last=="")"开始学习" else "继续播放",Modifier.padding(bottom=8.dp),fontWeight=FontWeight.Bold,fontSize=18.sp)
     val frame=Modifier.fillMaxWidth().height((this@BoxWithConstraints.maxHeight*(if(short&&quote=="开").21f else .27f)).coerceAtMost(232.dp))
@@ -64,7 +67,11 @@ import androidx.compose.ui.text.style.TextGeometricTransform
     TextButton(toggle){Text(if(all)"返回" else "全部  ›")}
    }
    if(d.groups.isEmpty())Line("在文件管理中新建分类","＋",files)
-   LazyVerticalGrid(GridCells.Fixed(2),Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+   val edgeColor=if(colors.background.luminance()>.5f)Color(0x2263344c) else Color(0x66000000)
+   val grid=Modifier.weight(1f)
+   LazyVerticalGrid(GridCells.Fixed(2),if(d.groups.isEmpty())grid else grid.bottomShadow(edgeColor),
+    contentPadding=PaddingValues(bottom=16.dp),
+    horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
     itemsIndexed(d.groups){i,g->
      val list=d.clips.filter{it.group==g}
      val n=list.count{it.done}
@@ -82,24 +89,88 @@ import androidx.compose.ui.text.style.TextGeometricTransform
  }
 }
 
+private fun Modifier.bottomShadow(color:Color)=drawWithCache{
+ val height=16.dp.toPx().coerceAtMost(size.height)
+ val top=size.height-height
+ val shadow=Brush.verticalGradient(
+  0f to color.copy(alpha=0f),.55f to color.copy(alpha=color.alpha*.28f),1f to color,
+  startY=top,endY=size.height)
+ onDrawWithContent{
+  drawContent()
+  if(height>0f)drawRect(shadow,Offset(0f,top),Size(size.width,height))
+ }
+}
+
+@Composable private fun StudyStats(elapsed:String,remaining:String?,short:Boolean,settings:()->Unit){
+ val colors=MaterialTheme.colorScheme
+ fun stat(label:String,value:String)=buildAnnotatedString{
+  append("$label  ")
+  withStyle(SpanStyle(color=colors.primary,fontWeight=FontWeight.SemiBold)){append(value)}
+ }
+ val stats=listOfNotNull(stat("今日学习",elapsed),remaining?.let{stat("距离考研",it)})
+ val style=TextStyle(color=colors.onSurfaceVariant,letterSpacing=0.sp)
+ val measurer=rememberTextMeasurer()
+ val density=LocalDensity.current
+ BoxWithConstraints(Modifier.fillMaxWidth().clickable(onClick=settings)
+  .padding(end=if(remaining!=null)16.dp else 0.dp).heightIn(min=if(short)36.dp else 48.dp),
+  contentAlignment=Alignment.CenterStart){
+  val available=constraints.maxWidth-with(density){12.dp.roundToPx()}*(stats.size-1)
+  val size=remember(stats,style,available,density,measurer){
+   fitLineFont(15f,available){sp->
+    stats.sumOf{measurer.measure(it,style.copy(fontSize=sp.sp),softWrap=false,maxLines=1).size.width}
+   }
+  }
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+   stats.forEach{BasicText(it,style=style.copy(fontSize=size.sp),softWrap=false,maxLines=1)}
+  }
+ }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable private fun DailyQuote(entry:Saying,short:Boolean,refresh:()->Unit){
+ var reading by remember{mutableStateOf(false)}
  val colors=MaterialTheme.colorScheme
  val gray=if(colors.background.luminance()>.5f)Color(0xff686166) else Color(0xffc7bdc3)
- val slant=LocalTextStyle.current.copy(textGeometricTransform=TextGeometricTransform(skewX=-.14f))
- Row(Modifier.fillMaxWidth().clickable(onClickLabel="换一句",onClick=refresh)
-  .padding(vertical=if(short)5.dp else 10.dp).height(IntrinsicSize.Min)){
-  Box(Modifier.fillMaxHeight().width(3.dp).background(gray.copy(alpha=.26f),RoundedCornerShape(2.dp)))
-  Column(Modifier.weight(1f).padding(start=10.dp,end=3.dp)){
-   Row(verticalAlignment=Alignment.Top){
-    Text("每日一言：",color=gray,fontSize=13.sp,lineHeight=19.sp)
-    Text("「${entry.chinese}」",Modifier.weight(1f).padding(end=4.dp),
-     style=slant,color=gray,fontSize=13.sp,lineHeight=19.sp)
-    Icon(Icons.Rounded.Refresh,"刷新每日一言",Modifier.size(18.dp),tint=gray)
+ val slant=TextStyle(color=gray,letterSpacing=0.sp,
+  textGeometricTransform=TextGeometricTransform(skewX=-.14f))
+ Column(Modifier.fillMaxWidth().combinedClickable(
+  onClickLabel="换一句",onClick=refresh,
+  onLongClickLabel="放大阅读并查看出处",onLongClick={reading=true}
+ ).padding(top=if(short)0.dp else 3.dp,bottom=if(short)5.dp else 10.dp)){
+  val original="「${entry.original}」"
+  // Keep the Chinese line and attribution anchored when there is no foreign text.
+  QuoteLine(entry.translation?.let{original},slant,16f)
+  QuoteLine(entry.translation?:original,slant,15f)
+  QuoteLine("—— "+entry.source,TextStyle(color=gray,letterSpacing=0.sp),13f,Alignment.BottomEnd)
+ }
+ if(reading){
+  Dialog(onDismissRequest={reading=false}){
+   Surface(shape=RoundedCornerShape(22.dp)){
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(22.dp),
+     verticalArrangement=Arrangement.spacedBy(12.dp)){
+     Text("「${entry.original}」",fontSize=19.sp,lineHeight=29.sp)
+     entry.translation?.let{Text(it,fontSize=17.sp,lineHeight=26.sp)}
+     Text("—— "+entry.source,Modifier.align(Alignment.End),color=gray,fontSize=14.sp)
+     TextButton({reading=false},Modifier.align(Alignment.End)){Text("关闭")}
+    }
    }
-   Text(entry.english,Modifier.fillMaxWidth().padding(top=2.dp,end=3.dp),
-    color=gray,style=slant,fontSize=13.sp,letterSpacing=0.sp,lineHeight=17.sp,minLines=if(short)1 else 2)
-   Text("—— "+entry.source,Modifier.align(Alignment.End),
-    color=gray,fontSize=11.sp,lineHeight=16.sp)
   }
+ }
+}
+
+@Composable private fun QuoteLine(value:String?,style:TextStyle,maximum:Float,alignment:Alignment=Alignment.Center){
+ val measurer=rememberTextMeasurer()
+ val density=LocalDensity.current
+ val height=with(density){(maximum+6f).sp.toDp()}
+ BoxWithConstraints(Modifier.fillMaxWidth().height(height).padding(horizontal=2.dp),contentAlignment=alignment){
+  if(value==null)return@BoxWithConstraints
+  val limit=constraints.maxWidth
+  val size=remember(value,style,maximum,limit,density,measurer){
+   fitLineFont(maximum,limit){sp->
+    measurer.measure(value,style.copy(fontSize=sp.sp),softWrap=false,maxLines=1).size.width
+   }
+  }
+  BasicText(value,style=style.copy(fontSize=size.sp),
+   softWrap=false,maxLines=1)
  }
 }
