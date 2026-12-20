@@ -3,8 +3,32 @@ package app.yanbo
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
-data class Clip(val id:String,val title:String,val duration:Long=0,val group:String="",val pos:Long=0,val done:Boolean=false)
+data class Clip(val id:String,val title:String,val duration:Long=0,val group:String="",val pos:Long=0,val done:Boolean=false){
+ val order=natural(title)
+}
 fun Clip.startPosition()=if(done)0L else pos.coerceAtLeast(0L)
+const val DEFAULT_SKIP_SECONDS=10
+data class SeekJump(val target:Long,val forward:Boolean,val label:String)
+fun seekJump(position:Long,duration:Long,forward:Boolean,seconds:Int=DEFAULT_SKIP_SECONDS):SeekJump{
+ val delta=seconds*1000L
+ val target=(position+if(forward)delta else -delta).coerceIn(0L,duration.takeIf{it>0}?:Long.MAX_VALUE)
+ val moved=kotlin.math.abs(target-position)
+ val amount=when{
+  moved<100L->"不到 0.1"
+  moved%1000L==0L->(moved/1000L).toString()
+  else->java.math.BigDecimal.valueOf(moved,3).setScale(1,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+ }
+ val label=when{
+  moved==0L->if(forward)"已到片尾" else "已到片头"
+  forward->"快进 $amount 秒"
+  else->"后退 $amount 秒"
+ }
+ return SeekJump(target,forward,label)
+}
+fun List<Clip>.searchTitles(query:String):List<Clip>{
+ val term=query.trim()
+ return if(term.isEmpty())this else filter{it.title.contains(term,ignoreCase=true)}
+}
 fun unassignGroup(clips:List<Clip>,name:String)=
  clips.map{if(it.group==name)it.copy(group="") else it}
 fun changeGroup(clips:List<Clip>,ids:Set<String>,group:String)=
@@ -16,9 +40,7 @@ fun removeDeleted(clips:List<Clip>,confirmed:Set<String>):List<Clip>{
 }
 
 fun localDeleteAllowed(page:String,selection:List<Clip>)=page=="*"&&selection.isNotEmpty()
-data class ScanItem(val clip:Clip,val folder:String){
- val order=natural(clip.title)
-}
+data class ScanItem(val clip:Clip,val folder:String)
 private val mediaId=Regex("""content://media/(?:external|external_primary)/video/media/(\d+)""")
 private val documentId=Regex("""content://com\.android\.providers\.media\.documents/document/video(?:%3[Aa]|:)(\d+)""")
 fun videoKey(id:String):String{
@@ -43,7 +65,8 @@ fun mergeVideos(current:List<Clip>,selected:List<Clip>,group:String):List<Clip>{
 }
 
 fun pickerDate(year:Int,zeroBasedMonth:Int,day:Int):LocalDate=LocalDate.of(year,zeroBasedMonth+1,day)
-fun natural(name:String)=Regex("[0-9]+").replace(name.lowercase()){it.value.padStart(16,'0')}
+private val numbers=Regex("[0-9]+")
+fun natural(name:String)=numbers.replace(name.lowercase()){it.value.padStart(16,'0')}
 fun stamp(ms:Long):String{
  val s=ms.coerceAtLeast(0)/1000
  return (if(s>=3600)"${s/3600}:" else "")+"%02d:%02d".format(s/60%60,s%60)

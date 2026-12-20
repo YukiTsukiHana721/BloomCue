@@ -11,8 +11,8 @@ android {
   minSdk 26
   targetSdk 35
   testInstrumentationRunner 'app.yanbo.SmokeRunner'
-  versionCode 19
-  versionName "0.4.15"
+  versionCode 21
+  versionName "0.4.17"
  }
  buildTypes {
   release {
@@ -23,6 +23,7 @@ android {
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
  buildFeatures { compose true; buildConfig true }
+ packaging { jniLibs { useLegacyPackaging = true } }
 }
 dependencies {
  implementation 'androidx.activity:activity-compose:1.9.3'
@@ -31,5 +32,9 @@ dependencies {
  implementation 'androidx.media3:media3-exoplayer:1.5.1'
  implementation 'androidx.media3:media3-ui:1.5.1'
  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+ implementation 'org.libtorrent4j:libtorrent4j:2.1.0-39'
+ ['arm64','arm','x86','x86_64'].each { abi ->
+  runtimeOnly "org.libtorrent4j:libtorrent4j-android-${abi}:2.1.0-39"
+ }
  testImplementation 'junit:junit:4.13.2'
 }

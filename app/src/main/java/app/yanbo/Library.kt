@@ -10,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.json.*
 import java.time.LocalDate
 import java.io.File
@@ -56,6 +58,24 @@ class Library(app:Application):AndroidViewModel(app){
  var seconds by mutableLongStateOf(prefs.getLong(today.toString(),0))
  var total by mutableLongStateOf(prefs.getLong("total",0))
  var notice by mutableStateOf("")
+ init {
+  // A service can finish while the activity is gone. Drain once per batch or on the next launch.
+  viewModelScope.launch {
+   VideoDownloadService.state.map { it?.running == true }.distinctUntilChanged().collect { active ->
+    if (!active) importDownloads(app.downloadInbox())
+   }
+  }
+ }
+ private fun importDownloads(inbox:SharedPreferences){
+  val batch=inbox.all
+  if(batch.isEmpty())return
+  val found=batch.map { (uri,data) ->
+   val row=JSONArray(data as String)
+   Clip(uri,row.getString(0),row.getLong(1))
+  }
+  mergeClips(found,"")
+  inbox.edit().apply { batch.keys.forEach { remove(it) } }.apply()
+ }
  fun date(){
   if(today!=LocalDate.now()){today=LocalDate.now();seconds=prefs.getLong(today.toString(),0)}
  }
@@ -63,11 +83,13 @@ class Library(app:Application):AndroidViewModel(app){
   date();seconds++;total++
   prefs.edit().putLong(today.toString(),seconds).putLong("total",total).apply()
  }
- fun save(){
+ private fun save(){
   prefs.edit().putString("groups",JSONArray(groups.map{listOf(it)}).toString())
    .putString("clips",JSONArray(clips.map{listOf(it.id,it.title,it.duration,it.group,it.pos,it.done)}).toString())
-   .putString("notes",JSONArray(notes.map{listOf(it.id,it.clip,it.title,it.body)}).toString())
    .putString("last",last).apply()
+ }
+ fun saveNotes(){
+  prefs.edit().putString("notes",JSONArray(notes.map{listOf(it.id,it.clip,it.title,it.body)}).toString()).apply()
  }
  fun update(c:Clip){clips=clips.map{if(it.id==c.id)c else it};last=c.id;save()}
  fun move(ids:Set<String>,g:String){clips=changeGroup(clips,ids,g);save()}
@@ -88,7 +110,7 @@ class Library(app:Application):AndroidViewModel(app){
   clips=unassignGroup(clips,name)
   save()
  }
- fun add(n:Note){notes=listOf(n)+notes.filterNot{it.id==n.id};save();notice="已保存到笔记"}
+ fun add(n:Note){notes=listOf(n)+notes.filterNot{it.id==n.id};saveNotes();notice="已保存到笔记"}
  suspend fun scanVideos():List<ScanItem> = withContext(Dispatchers.IO){
   val base=MediaStore.Video.Media.EXTERNAL_CONTENT_URI
   val columns=arrayOf("_id","_display_name","duration","bucket_display_name")
@@ -100,14 +122,17 @@ class Library(app:Application):AndroidViewModel(app){
     out+=ScanItem(Clip(uri,q.getString(1)?:"视频",q.getLong(2)),q.getString(3).orEmpty())
    }
   }
-  out.sortedWith(compareBy({it.folder},{it.order}))
+  out.sortedWith(compareBy({it.folder},{it.clip.order}))
  }
- fun importSelected(found:List<Clip>,g:String){
-  if(g.isNotEmpty()&&g !in groups){notice="分类已不存在，请重新选择";return}
+ private fun mergeClips(found:List<Clip>,g:String):Int{
   val original=clips
   clips=mergeVideos(original,found,g)
   if(original!=clips)save()
-  val added=clips.size-original.size
+  return clips.size-original.size
+ }
+ fun importSelected(found:List<Clip>,g:String){
+  if(g.isNotEmpty()&&g !in groups){notice="分类已不存在，请重新选择";return}
+  val added=mergeClips(found,g)
   notice=if(g.isEmpty())"新增 $added 个视频" else "已加入「$g」，共 ${found.size} 个视频"
  }
  fun importDocuments(uris:List<Uri>,g:String){

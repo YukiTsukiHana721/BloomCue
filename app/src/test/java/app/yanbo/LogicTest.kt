@@ -5,6 +5,30 @@ import org.junit.Assert.assertEquals
 import java.time.LocalDate
 
 class LogicTest{
+ @Test fun sideTapsUseConfiguredStepAndReportActualDistance(){
+  assertEquals(SeekJump(25000,true,"快进 10 秒"),seekJump(15000,60000,true))
+  assertEquals(SeekJump(5000,false,"后退 10 秒"),seekJump(15000,60000,false))
+  assertEquals(SeekJump(30000,true,"快进 15 秒"),seekJump(15000,60000,true,15))
+  assertEquals(SeekJump(0,false,"后退 2.5 秒"),seekJump(2500,60000,false))
+  assertEquals(SeekJump(60000,true,"快进 3 秒"),seekJump(57000,60000,true))
+  assertEquals("已到片头",seekJump(0,60000,false).label)
+  assertEquals("已到片尾",seekJump(60000,60000,true).label)
+ }
+ @Test fun episodeSearchKeepsOrderAndProgress(){
+  val clips=listOf(Clip("1","课程 01.MP4",done=true),Clip("2","复习",group="课程"),Clip("3","课程 02.mp4",pos=500))
+  val results=listOf(clips.first(),clips.last())
+  assertEquals(results,clips.searchTitles(" 课程 "))
+  assertEquals(results,clips.searchTitles("Mp4"))
+  assertEquals(clips,clips.searchTitles("  "))
+  assertEquals(emptyList<Clip>(),clips.searchTitles("03"))
+ }
+ @Test fun titleOrderHandlesNumbersAndRenames(){
+  val lesson=Clip("1","课程10")
+  val next=Clip("2","课程2")
+  assertEquals(listOf(next,lesson),listOf(lesson,next).sortedBy{it.order})
+  val renamed=lesson.copy(title="课程1")
+  assertEquals(listOf(renamed,next),listOf(next,renamed).sortedBy{it.order})
+ }
  @Test fun deletingCategoryPreservesVideosAndProgress(){
   val lesson=Clip("1","第一课",60000L,"数学",12000L)
   val finished=Clip("2","第二课",90000L,"数学",90000L,true)

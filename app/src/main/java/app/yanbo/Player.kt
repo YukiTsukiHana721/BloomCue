@@ -47,7 +47,8 @@ import kotlin.math.*
  var independent by option(d,"独立倍速","开")
  var speed by option(d,if(independent=="开")"倍速:"+c.group else "倍速","1.0")
  var hold by option(d,"长按","2.0")
- var skip by option(d,"快进","10")
+ val landscape=LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
+ var skip by option(d,if(landscape)"横屏单击跳转" else "快进",DEFAULT_SKIP_SECONDS.toString())
  var rewind by option(d,"回退","3")
  var auto by option(d,"连播","开")
  var fit by option(d,"比例","适应")
@@ -55,6 +56,8 @@ import kotlin.math.*
  var controls by remember{mutableStateOf(true)}
  var locked by remember{mutableStateOf(false)}
  var fast by remember{mutableStateOf(false)}
+ var jump by remember{mutableStateOf<SeekJump?>(null)}
+ var hideJump by remember{mutableStateOf<Job?>(null)}
  var running by remember{mutableStateOf(false)}
  var pos by remember{mutableLongStateOf(c.pos)}
  var len by remember{mutableLongStateOf(c.duration)}
@@ -63,13 +66,26 @@ import kotlin.math.*
  var pan by remember{mutableStateOf(Offset.Zero)}
  var error by remember{mutableStateOf("")}
  val scope=rememberCoroutineScope()
- val list=remember{d.clips.filter{it.group==c.group}.sortedBy{natural(it.title)}}
+ fun playbackEnabled()=p.playWhenReady&&p.playbackState!=androidx.media3.common.Player.STATE_ENDED
+ fun tapSide(forward:Boolean){
+  if(!playbackEnabled()){
+   controls=!controls
+   return
+  }
+  val step=seekJump(p.currentPosition,p.duration,forward,skip.toInt())
+  if(step.target!=p.currentPosition)p.seekTo(step.target)
+  pos=step.target
+  jump=step
+  hideJump?.cancel()
+  hideJump=scope.launch{delay(850);jump=null}
+ }
+ val list=remember{d.clips.filter{it.group==c.group}.sortedBy{it.order}}
  val following=list.getOrNull(list.indexOfFirst{it.id==c.id}+1)
  fun persist(){
   if(p.duration>0)d.update(c.copy(duration=p.duration,pos=p.currentPosition,done=p.playbackState==androidx.media3.common.Player.STATE_ENDED||p.currentPosition>=p.duration-500))
  }
  fun toggle(){
-  if(p.playWhenReady&&p.playbackState!=androidx.media3.common.Player.STATE_ENDED)p.pause()
+  if(playbackEnabled()){jump=null;p.pause()}
   else{p.seekTo(if(p.playbackState==androidx.media3.common.Player.STATE_ENDED)0 else (p.currentPosition-rewind.toLong()*1000).coerceAtLeast(0));p.play()}
  }
  fun bitmap()=(view.videoSurfaceView as? TextureView)?.bitmap
@@ -125,20 +141,42 @@ import kotlin.math.*
  }
  val white=Color.White
  MaterialTheme(colorScheme=remember(d.palette){d.palette.scheme(dark=true)}){
- Row(Modifier.fillMaxSize().background(Color.Black)){
- Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()){
+ val panelWidth=.42f
+ val overlay=panel=="播放设置"||panel=="播放倍速"
+ val videoWidth=if(panel.isEmpty()||overlay)1f else 1f-panelWidth
+ Box(Modifier.fillMaxSize().background(Color.Black)){
+ Box(Modifier.fillMaxWidth(videoWidth).fillMaxHeight().clipToBounds()){
   AndroidView({view},Modifier.fillMaxSize().graphicsLayer{scaleX=scale;scaleY=scale;translationX=pan.x;translationY=pan.y}){
    it.resizeMode=when(fit){"铺满"->AspectRatioFrameLayout.RESIZE_MODE_ZOOM;"拉伸"->AspectRatioFrameLayout.RESIZE_MODE_FILL;else->AspectRatioFrameLayout.RESIZE_MODE_FIT}
   }
-  Box(Modifier.fillMaxSize().pointerInput(locked,skip,panel){
-   detectTapGestures(onTap={if(panel!="")panel="" else controls=!controls},onDoubleTap={
-    if(!locked)when{
-     scale>1->{scale=1f;pan=Offset.Zero}
-     it.x<size.width*.33f->p.seekBackBy(-skip.toLong()*1000)
-     it.x>size.width*.67f->p.seekBackBy(skip.toLong()*1000)
-     else->toggle()
-    }
-   },onLongPress={if(!locked)fast=true},onPress={try{tryAwaitRelease()}finally{fast=false}})
+  Box(Modifier.fillMaxSize().pointerInput(locked,skip,panel,landscape){
+   coroutineScope{
+    // Only defer taps that can start a double tap. Side taps seek immediately.
+    var pending:Job?=null
+    val timeout=viewConfiguration.doubleTapTimeoutMillis
+    detectTapGestures(onTap={point->
+     val left=point.x<size.width/3f
+     val right=point.x>size.width*2f/3f
+     when{
+      panel!=""->panel=""
+      locked->controls=!controls
+      landscape&&scale==1f&&(left||right)->{
+       pending?.cancel()
+       tapSide(right)
+      }
+      pending?.isActive==true->{
+       pending?.cancel()
+       when{
+        scale>1f->{scale=1f;pan=Offset.Zero}
+        left||right->tapSide(right)
+        else->toggle()
+       }
+      }
+      else->pending=launch{delay(timeout);controls=!controls}
+     }
+    },onLongPress={if(!locked&&panel.isEmpty()&&playbackEnabled()){jump=null;fast=true}},
+     onPress={try{tryAwaitRelease()}finally{fast=false}})
+   }
   }.pointerInput(locked){
    if(!locked)detectTransformGestures{_,delta,z,_->
     scale=(scale*z).coerceIn(1f,4f)
@@ -147,9 +185,8 @@ import kotlin.math.*
    }
   })
   if(error!="")Text(error,Modifier.align(Alignment.Center),color=white)
-  if(fast)Text(hold+"× 快进",Modifier.align(Alignment.TopCenter).background(Color.Black.copy(.6f)),color=white)
-  if(controls&&panel=="")CompositionLocalProvider(LocalContentColor provides white){
-   val landscape=LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
+  if(fast)PlaybackHint(hold+"× 快进",Modifier.align(Alignment.TopCenter).padding(top=12.dp))
+  if(controls&&!fast&&panel=="")CompositionLocalProvider(LocalContentColor provides white){
    val lockPosition=if(landscape)BiasAlignment(-1f,-.36f) else Alignment.CenterStart
    IconButton({locked=!locked},Modifier.align(lockPosition).padding(start=12.dp).background(Color.Black.copy(.38f),RoundedCornerShape(30.dp))){
     Icon(if(locked)BloomIcons.Lock else BloomIcons.Unlock,if(locked)"解锁" else "锁定")
@@ -160,7 +197,8 @@ import kotlin.math.*
      Text(c.title,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
      IconButton({panel="播放设置"}){Icon(BloomIcons.More,"播放设置")}
     }
-    Column(Modifier.align(Alignment.CenterEnd).padding(end=12.dp).background(Color.Black.copy(.4f),RoundedCornerShape(22.dp))){
+    Column(Modifier.align(Alignment.CenterEnd).offset(y=if(landscape)(-18).dp else 0.dp)
+     .padding(end=12.dp).background(Color.Black.copy(.4f),RoundedCornerShape(22.dp))){
      if(enabled(d))TextButton({panel="AI 伴学"}){Text("AI",color=white)}
      IconButton({shot()}){Icon(BloomIcons.Camera,"截图")}
     }
@@ -180,25 +218,55 @@ import kotlin.math.*
     }
    }
   }
+  if(!locked&&panel.isEmpty())jump?.let{step->
+   val edge=if(step.forward)Alignment.BottomEnd else Alignment.BottomStart
+   val shape=if(step.forward)RoundedCornerShape(topStart=16.dp,bottomStart=16.dp)
+    else RoundedCornerShape(topEnd=16.dp,bottomEnd=16.dp)
+   val tint=MaterialTheme.colorScheme.primary
+   // Keep the same baseline when the controls hide: 48 dp toolbar, half a slider, then a gap.
+   val aboveTrack=48.dp+24.dp+14.dp
+   Text(step.label,Modifier.align(edge)
+    .padding(bottom=aboveTrack)
+    .background(Brush.verticalGradient(listOf(tint.copy(alpha=.66f),tint.copy(alpha=.58f))),shape)
+    .border(1.dp,Color.White.copy(alpha=.14f),shape)
+    .padding(horizontal=16.dp,vertical=7.dp),
+    color=MaterialTheme.colorScheme.onPrimary,fontSize=17.sp,fontWeight=FontWeight.SemiBold)
+  }
  }
- if(panel!="")Surface(Modifier.fillMaxHeight().fillMaxWidth(.42f)){
+ if(panel!="")Surface(
+  modifier=Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(panelWidth)
+   .then(if(overlay)Modifier.padding(top=10.dp,bottom=10.dp,end=10.dp) else Modifier),
+  shape=if(overlay)RoundedCornerShape(22.dp) else RectangleShape,
+  color=MaterialTheme.colorScheme.surface.copy(alpha=if(overlay).89f else 1f),
+  contentColor=MaterialTheme.colorScheme.onSurface,
+  border=if(overlay)BorderStroke(1.dp,white.copy(alpha=.14f)) else null
+ ){
   Column(Modifier.padding(horizontal=14.dp)){
-   Row(verticalAlignment=Alignment.CenterVertically){
-    Text(panel,Modifier.weight(1f),fontWeight=FontWeight.Bold)
-    IconButton({panel=""}){Icon(BloomIcons.Close,"关闭")}
+   var query by remember(panel){mutableStateOf("")}
+   val inlineSearch=panel=="选集"&&landscape
+   Row(Modifier.heightIn(min=42.dp),verticalAlignment=Alignment.CenterVertically){
+    Text(panel,if(inlineSearch)Modifier.padding(end=12.dp) else Modifier.weight(1f),
+     style=if(panel=="选集")MaterialTheme.typography.titleSmall else LocalTextStyle.current,
+     fontWeight=FontWeight.Bold)
+    if(inlineSearch)VideoSearch(query,{query=it},Modifier.weight(1f))
+    else IconButton({panel=""}){Icon(BloomIcons.Close,"关闭")}
    }
    when(panel){
-    "选集"->LazyColumn{items(list){v->Line(v.title,if(v.id==c.id)"正在播放" else ""){panel="";open(v.id)}}}
+    "选集"->{
+     if(!inlineSearch)VideoSearch(query,{query=it},Modifier.fillMaxWidth().padding(bottom=6.dp))
+     Episodes(list,c.id,query){id->panel="";open(id)}
+    }
     "AI 伴学"->Assistant(d,c,p.currentPosition){bitmap()}
     "播放倍速"->Column(Modifier.verticalScroll(rememberScrollState())){
-     Slider(speed.toFloat(),{speed=((it*20).roundToInt()/20f).toString()},valueRange=.25f..4f)
+     SlimSlider(speed.toFloat(),{speed=((it*20).roundToInt()/20f).toString()},.25f..4f,
+      modifier=Modifier.padding(horizontal=4.dp),thumbSize=10.dp,trackHeight=2.dp)
      Text("当前 "+speed+"×")
      listOf("0.5","1.0","1.25","1.5","1.75","2.0","2.5","3.0","4.0").forEach{v->Line(v+"×",""){speed=v;panel=""}}
     }
     else->Column(Modifier.verticalScroll(rememberScrollState())){
      Line("播放倍速",speed+"×"){panel="播放倍速"}
      Line("长按加速",hold+"×"){hold=next(hold,listOf("1.5","2.0","2.5","3.0","4.0"))}
-     Line("双击快进快退",skip+" 秒"){skip=next(skip,listOf("5","10","15","30","60"))}
+     Line(if(landscape)"单击快进后退" else "双击快进后退",skip+" 秒"){skip=next(skip,listOf("5","10","15","30","60"))}
      Line("恢复回退",rewind+" 秒"){rewind=next(rewind,listOf("0","3","5","10"))}
      Line("画面比例",fit){fit=next(fit,listOf("适应","铺满","拉伸"))}
      Line("自动连播",auto){auto=flip(auto)}
@@ -219,7 +287,29 @@ import kotlin.math.*
  }
  }
 }
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun Episodes(episodes:List<Clip>,playing:String,query:String,choose:(String)->Unit){
+ val matches=remember(episodes,query){episodes.searchTitles(query)}
+ if(matches.isEmpty())Text("没有匹配的视频",Modifier.padding(vertical=14.dp),
+  style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+ else key(query.trim()){
+  val start=if(query.isBlank())matches.indexOfFirst{it.id==playing}.coerceAtLeast(0) else 0
+  LazyColumn(state=rememberLazyListState(initialFirstVisibleItemIndex=start),verticalArrangement=Arrangement.spacedBy(4.dp)){
+   items(matches,key={it.id}){video->
+    val current=video.id==playing
+    Row(Modifier.fillMaxWidth().watchedShade(video.done).clickable{choose(video.id)}
+     .padding(horizontal=10.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically){
+     Text(video.title,Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,
+      style=MaterialTheme.typography.bodyMedium,
+      color=if(current)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+     if(current)Text("正在播放",Modifier.padding(start=8.dp),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
+     else if(video.done)Icon(BloomIcons.Check,"已看完",Modifier.padding(start=8.dp).size(16.dp),
+      tint=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+   }
+  }
+ }
+}
+
 @Composable private fun PlaybackSlider(landscape:Boolean,position:Long,duration:Long,onDrag:(Long)->Unit,onFinish:()->Unit){
  val range=0f..duration.coerceAtLeast(1).toFloat()
  val value=position.toFloat().coerceIn(range)
@@ -227,21 +317,33 @@ import kotlin.math.*
   Slider(value,{onDrag(it.toLong())},valueRange=range,onValueChangeFinished=onFinish)
   return
  }
+ SlimSlider(value,{onDrag(it.toLong())},range,Modifier.padding(horizontal=12.dp),onFinish=onFinish)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun SlimSlider(
+ value:Float,change:(Float)->Unit,range:ClosedFloatingPointRange<Float>,modifier:Modifier,
+ thumbSize:Dp=12.dp,trackHeight:Dp=3.dp,onFinish:(()->Unit)?=null
+){
  val accent=MaterialTheme.colorScheme.primary
- Slider(value=value,onValueChange={onDrag(it.toLong())},valueRange=range,onValueChangeFinished=onFinish,
-  modifier=Modifier.padding(horizontal=12.dp),
+ Slider(value=value,onValueChange=change,valueRange=range,onValueChangeFinished=onFinish,
+  modifier=modifier,
   interactionSource=remember{MutableInteractionSource()},
   thumb={
    // The slider uses the thumb's measured height for its drag area.
-   Box(Modifier.size(width=12.dp,height=48.dp),contentAlignment=Alignment.Center){
-    Box(Modifier.size(12.dp).background(accent,CircleShape))
+   Box(Modifier.size(width=thumbSize,height=48.dp),contentAlignment=Alignment.Center){
+    Box(Modifier.size(thumbSize).background(accent,CircleShape))
    }
   },
   track={state->
-   Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha=.36f))){
-    Box(Modifier.fillMaxHeight().fillMaxWidth((state.value/range.endInclusive).coerceIn(0f,1f)).background(accent))
+   val fraction=(state.value-range.start)/(range.endInclusive-range.start)
+   Box(Modifier.fillMaxWidth().height(trackHeight).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha=.36f))){
+    Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f,1f)).background(accent))
    }
   })
 }
 
-fun ExoPlayer.seekBackBy(delta:Long)=seekTo((currentPosition+delta).coerceAtLeast(0))
+@Composable private fun PlaybackHint(text:String,modifier:Modifier){
+ Text(text,modifier.background(Color.Black.copy(alpha=.64f),CircleShape)
+  .padding(horizontal=14.dp,vertical=5.dp),color=Color.White,fontSize=14.sp,fontWeight=FontWeight.Medium)
+}

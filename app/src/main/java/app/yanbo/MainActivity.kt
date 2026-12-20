@@ -90,9 +90,11 @@ class MainActivity:ComponentActivity(){
       onDispose{}
      }
     }
-    val list=remember(d.clips,pg){
-     if(pg==null)emptyList() else d.clips.filter{pg=="*"||it.group==pg}.sortedBy{natural(it.title)}
+    var folderQuery by remember(pg){mutableStateOf("")}
+    val folderVideos=remember(d.clips,pg){
+     if(pg==null)emptyList() else d.clips.filter{pg=="*"||it.group==pg}.sortedBy{it.order}
     }
+    val list=remember(folderVideos,folderQuery){folderVideos.searchTitles(folderQuery)}
     val selection=remember(list,selected){list.filter{it.id in selected}}
     if(clip!=null){
      key(playing){Player(d,clip,foreground,open){playing=""}}
@@ -121,17 +123,23 @@ class MainActivity:ComponentActivity(){
          Icon(BloomIcons.Add,"添加到当前分类",Modifier.size(22.dp))
         }
        }
-       val remain=list.filterNot{it.done}.sumOf{(it.duration-it.pos).coerceAtLeast(0)}
-       Text("完成 ${list.count{it.done}} / ${list.size}    ·    剩余 ${stamp(remain)}",color=colors.primary)
+       if(selected.isEmpty()&&(folderVideos.isNotEmpty()||folderQuery.isNotEmpty())){
+        VideoSearch(folderQuery,{folderQuery=it},Modifier.fillMaxWidth().padding(vertical=6.dp).heightIn(min=32.dp))
+       }
+       val remain=remember(folderVideos){folderVideos.sumOf{if(it.done)0L else (it.duration-it.pos).coerceAtLeast(0)}}
+       if(folderQuery.isBlank())Text("完成 ${folderVideos.count{it.done}} / ${folderVideos.size}    ·    剩余 ${stamp(remain)}",color=colors.primary)
+       else Text("找到 ${list.size} 个视频",color=colors.primary)
        if(selected.isEmpty()&&list.isNotEmpty())Text("长按选择视频，可批量管理",fontSize=12.sp,color=colors.outline)
        if(d.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
        if(list.isEmpty()&&!d.busy)Text(
-        if(pg in d.groups)"点右上角的 ＋ 选择视频" else "暂无视频",
+        if(folderQuery.isNotBlank())"没有匹配的视频" else if(pg in d.groups)"点右上角的 ＋ 选择视频" else "暂无视频",
         Modifier.padding(vertical=28.dp),color=colors.onSurfaceVariant
        )
-       LazyColumn{items(list,key={it.id}){c->
+       key(folderQuery.trim()){LazyColumn{items(list,key={it.id}){c->
         val toggle={selected=if(c.id in selected)selected-c.id else selected+c.id}
-        Row(Modifier.fillMaxWidth().combinedClickable(onClick={if(selected.isEmpty())open(c.id) else toggle()},onLongClick=toggle).padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().padding(vertical=3.dp).watchedShade(c.done)
+         .combinedClickable(onClick={if(selected.isEmpty())open(c.id) else toggle()},onLongClick=toggle)
+         .padding(horizontal=8.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
          Thumbnail(c,Modifier.width(98.dp).aspectRatio(1.65f))
          Column(Modifier.weight(1f).padding(start=12.dp)){
           Text(c.title,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -140,33 +148,30 @@ class MainActivity:ComponentActivity(){
          }
          if(selected.isNotEmpty())Checkbox(c.id in selected,{toggle()})
         }
-       }}
+       }}}
       }else when(tab){
        0->Home(d,all,{all=!all},{page=it},open,{tab=3},{tab=4})
        1->Notes(d)
        2->FoodPage(d)
        3->{
         Heading("文件管理")
-        FilledTonalButton({scanning=true},Modifier.fillMaxWidth().height(48.dp),enabled=!d.busy){
-         Icon(BloomIcons.Library,null,Modifier.size(19.dp))
-         Spacer(Modifier.width(8.dp))
-         Text("扫描视频")
-        }
+        DownloadTools(d.busy,scan={scanning=true},all={page="*"})
         if(d.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         Row(verticalAlignment=Alignment.CenterVertically){
          Text("分类文件夹",Modifier.weight(1f))
          TextButton({edit=""}){Icon(BloomIcons.Add,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("新建分类")}
         }
+        val groupCounts=remember(d.clips){d.clips.groupingBy{it.group}.eachCount()}
         LazyColumn{
          items(d.groups,key={it}){g->
           Row(Modifier.fillMaxWidth().combinedClickable(
            onClick={page=g},onLongClickLabel="管理分类",onLongClick={edit=g}
           ).padding(vertical=15.dp),verticalAlignment=Alignment.CenterVertically){
            Text(g,Modifier.weight(1f).padding(end=12.dp))
-           Text(d.clips.count{it.group==g}.toString())
+           Text((groupCounts[g]?:0).toString())
           }
          }
-         item{HorizontalDivider();Line("全部视频",d.clips.size.toString()){page="*"};Line("未分类视频",d.clips.count{it.group==""}.toString()){page=""}}
+         item{HorizontalDivider();Line("全部视频",d.clips.size.toString()){page="*"};Line("未分类视频",(groupCounts[""]?:0).toString()){page=""}}
         }
        }
        4->Settings(d,mode){mode=it}
@@ -220,6 +225,9 @@ class MainActivity:ComponentActivity(){
   TextButton(close,Modifier.align(Alignment.End)){Text("关闭")}
  }}}
 }
+fun Modifier.watchedShade(done:Boolean):Modifier=
+ if(done)clip(RoundedCornerShape(16.dp)).background(Color(0x24888890)) else this
+
 @Composable fun Thumbnail(c:Clip,m:Modifier){
  val ctx=LocalContext.current
  val bmp by produceState<android.graphics.Bitmap?>(null,c.id){
@@ -229,6 +237,7 @@ class MainActivity:ComponentActivity(){
  }
  Box(m.clip(RoundedCornerShape(18.dp)).background(Color(0xff46333c)),contentAlignment=Alignment.Center){
   bmp?.let{Image(it.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)}
+  if(c.done)Box(Modifier.matchParentSize().background(Color(0x73535760)))
   Icon(BloomIcons.PlayCircle,"播放",Modifier.fillMaxHeight(.35f).aspectRatio(1f),tint=Color.White)
   if(c.duration>0)LinearProgressIndicator({c.pos.toFloat()/c.duration},Modifier.align(Alignment.BottomCenter).fillMaxWidth())
  }

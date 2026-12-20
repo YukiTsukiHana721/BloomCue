@@ -1,6 +1,6 @@
 package app.yanbo
 
-const val REPOSITORY="sheng1234ax/BloomCue"
+const val REPOSITORY="YukiTsukiHana721/BloomCue"
 const val REPO_URL="https://github.com/$REPOSITORY"
 
 private fun versionParts(value:String):List<Int>?{

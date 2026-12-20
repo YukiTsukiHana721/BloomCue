@@ -81,7 +81,7 @@ import androidx.compose.ui.window.DialogProperties
   }
  }
  if(confirm)PopupBox("删除所选 ${selected.size} 条笔记？",{confirm=false}){
-  Button({d.notes.filter{it.id in selected&&it.body==""}.forEach{d.image(it).delete()};d.notes=d.notes.filterNot{it.id in selected};d.save();selected=emptySet();confirm=false}){Text("确认删除")}
+  Button({d.notes.filter{it.id in selected&&it.body==""}.forEach{d.image(it).delete()};d.notes=d.notes.filterNot{it.id in selected};d.saveNotes();selected=emptySet();confirm=false}){Text("确认删除")}
  }
 }
 @Composable fun Photo(d:Library,n:Note,m:Modifier,sample:Int){
