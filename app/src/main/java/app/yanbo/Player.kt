@@ -1,11 +1,11 @@
 package app.yanbo
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -26,6 +27,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.geometry.Offset
 import androidx.core.view.*
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.view.*
 import android.graphics.Bitmap
 import androidx.media3.common.*
@@ -47,7 +49,6 @@ import kotlin.math.*
  var hold by option(d,"长按","2.0")
  var skip by option(d,"快进","10")
  var rewind by option(d,"回退","3")
- var resume by option(d,"续播","开")
  var auto by option(d,"连播","开")
  var fit by option(d,"比例","适应")
  var panel by remember{mutableStateOf("")}
@@ -92,7 +93,7 @@ import kotlin.math.*
    override fun onPlayerError(e:PlaybackException){error="无法播放 · "+e.errorCodeName+"\n请检查文件授权或视频编码"}
    override fun onIsPlayingChanged(value:Boolean){running=value;view.keepScreenOn=value}
   })
-  p.setMediaItem(MediaItem.fromUri(Uri.parse(c.id)),if(resume=="开"&&!c.done)c.pos else 0)
+  p.setMediaItem(MediaItem.fromUri(Uri.parse(c.id)),c.startPosition())
   p.prepare();p.playWhenReady=active
   onDispose{
    persist();view.player=null;p.release()
@@ -123,7 +124,7 @@ import kotlin.math.*
   }
  }
  val white=Color.White
- MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xffb6ebc6))){
+ MaterialTheme(colorScheme=remember(d.palette){d.palette.scheme(dark=true)}){
  Row(Modifier.fillMaxSize().background(Color.Black)){
  Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()){
   AndroidView({view},Modifier.fillMaxSize().graphicsLayer{scaleX=scale;scaleY=scale;translationX=pan.x;translationY=pan.y}){
@@ -148,26 +149,33 @@ import kotlin.math.*
   if(error!="")Text(error,Modifier.align(Alignment.Center),color=white)
   if(fast)Text(hold+"× 快进",Modifier.align(Alignment.TopCenter).background(Color.Black.copy(.6f)),color=white)
   if(controls&&panel=="")CompositionLocalProvider(LocalContentColor provides white){
-   IconButton({locked=!locked},Modifier.align(Alignment.CenterStart).padding(start=12.dp).background(Color.Black.copy(.38f),RoundedCornerShape(30.dp))){Icon(if(locked)Icons.Rounded.Lock else Icons.Rounded.LockOpen,"锁定")}
+   val landscape=LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
+   val lockPosition=if(landscape)BiasAlignment(-1f,-.36f) else Alignment.CenterStart
+   IconButton({locked=!locked},Modifier.align(lockPosition).padding(start=12.dp).background(Color.Black.copy(.38f),RoundedCornerShape(30.dp))){
+    Icon(if(locked)BloomIcons.Lock else BloomIcons.Unlock,if(locked)"解锁" else "锁定")
+   }
    if(!locked){
     Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(.8f),Color.Transparent))).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
-     IconButton(exit){Icon(Icons.Rounded.ArrowBack,"退出播放")}
+     IconButton(exit){Icon(BloomIcons.Back,"退出播放")}
      Text(c.title,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-     IconButton({panel="播放设置"}){Icon(Icons.Rounded.MoreVert,"播放设置")}
+     IconButton({panel="播放设置"}){Icon(BloomIcons.More,"播放设置")}
     }
     Column(Modifier.align(Alignment.CenterEnd).padding(end=12.dp).background(Color.Black.copy(.4f),RoundedCornerShape(22.dp))){
      if(enabled(d))TextButton({panel="AI 伴学"}){Text("AI",color=white)}
-     IconButton({shot()}){Icon(Icons.Rounded.PhotoCamera,"截图")}
+     IconButton({shot()}){Icon(BloomIcons.Camera,"截图")}
     }
     Column(Modifier.align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.86f)))).padding(horizontal=16.dp)){
-     Slider((drag?:pos).toFloat().coerceIn(0f,len.coerceAtLeast(1).toFloat()),{drag=it.toLong()},valueRange=0f..len.coerceAtLeast(1).toFloat(),onValueChangeFinished={drag?.let{p.seekTo(it);pos=it};drag=null})
+     PlaybackSlider(landscape,drag?:pos,len,{drag=it}){
+      drag?.let{p.seekTo(it);pos=it}
+      drag=null
+     }
      Row(verticalAlignment=Alignment.CenterVertically){
-      IconButton({toggle()}){Icon(if(running)Icons.Rounded.Pause else Icons.Rounded.PlayArrow,"播放或暂停")}
-      IconButton({following?.let{open(it.id)}},enabled=following!=null){Icon(Icons.Rounded.SkipNext,"下一集")}
+      IconButton({toggle()}){Icon(if(running)BloomIcons.Pause else BloomIcons.Play,"播放或暂停")}
+      IconButton({following?.let{open(it.id)}},enabled=following!=null){Icon(BloomIcons.Skip,"下一集")}
       Text(stamp(drag?:pos)+" / "+stamp(len),Modifier.weight(1f),fontSize=13.sp)
       TextButton({panel="播放倍速"}){Text(speed+"×",color=white)}
       TextButton({panel="选集"}){Text("选集",color=white)}
-      IconButton({a.requestedOrientation=if(a.resources.configuration.orientation==2)1 else 6}){Icon(Icons.Rounded.ScreenRotation,"旋转")}
+      IconButton({a.requestedOrientation=if(a.resources.configuration.orientation==2)1 else 6}){Icon(BloomIcons.Rotate,"旋转")}
      }
     }
    }
@@ -177,7 +185,7 @@ import kotlin.math.*
   Column(Modifier.padding(horizontal=14.dp)){
    Row(verticalAlignment=Alignment.CenterVertically){
     Text(panel,Modifier.weight(1f),fontWeight=FontWeight.Bold)
-    IconButton({panel=""}){Icon(Icons.Rounded.Close,"关闭")}
+    IconButton({panel=""}){Icon(BloomIcons.Close,"关闭")}
    }
    when(panel){
     "选集"->LazyColumn{items(list){v->Line(v.title,if(v.id==c.id)"正在播放" else ""){panel="";open(v.id)}}}
@@ -194,13 +202,12 @@ import kotlin.math.*
      Line("恢复回退",rewind+" 秒"){rewind=next(rewind,listOf("0","3","5","10"))}
      Line("画面比例",fit){fit=next(fit,listOf("适应","铺满","拉伸"))}
      Line("自动连播",auto){auto=flip(auto)}
-     Line("断点续播",resume){resume=flip(resume)}
      Line("独立倍速记忆",independent){independent=flip(independent)}
      listOf(C.TRACK_TYPE_AUDIO,C.TRACK_TYPE_TEXT).forEach{type->
       if(type==C.TRACK_TYPE_TEXT)Line("关闭字幕",""){p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type,true).build()}
       p.currentTracks.groups.filter{it.type==type}.forEach{g->repeat(g.length){i->
        val f=g.getTrackFormat(i)
-       Line((if(type==C.TRACK_TYPE_AUDIO)"音轨 " else "字幕 ")+(f.label?:f.language?:i.toString()),if(g.isTrackSelected(i))"✓" else ""){
+       Line((if(type==C.TRACK_TYPE_AUDIO)"音轨 " else "字幕 ")+(f.label?:f.language?:i.toString()),"",if(g.isTrackSelected(i))BloomIcons.Check else null){
         p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type,false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup,i)).build();panel=""
        }
       }}
@@ -212,4 +219,29 @@ import kotlin.math.*
  }
  }
 }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun PlaybackSlider(landscape:Boolean,position:Long,duration:Long,onDrag:(Long)->Unit,onFinish:()->Unit){
+ val range=0f..duration.coerceAtLeast(1).toFloat()
+ val value=position.toFloat().coerceIn(range)
+ if(!landscape){
+  Slider(value,{onDrag(it.toLong())},valueRange=range,onValueChangeFinished=onFinish)
+  return
+ }
+ val accent=MaterialTheme.colorScheme.primary
+ Slider(value=value,onValueChange={onDrag(it.toLong())},valueRange=range,onValueChangeFinished=onFinish,
+  modifier=Modifier.padding(horizontal=12.dp),
+  interactionSource=remember{MutableInteractionSource()},
+  thumb={
+   // The slider uses the thumb's measured height for its drag area.
+   Box(Modifier.size(width=12.dp,height=48.dp),contentAlignment=Alignment.Center){
+    Box(Modifier.size(12.dp).background(accent,CircleShape))
+   }
+  },
+  track={state->
+   Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha=.36f))){
+    Box(Modifier.fillMaxHeight().fillMaxWidth((state.value/range.endInclusive).coerceIn(0f,1f)).background(accent))
+   }
+  })
+}
+
 fun ExoPlayer.seekBackBy(delta:Long)=seekTo((currentPosition+delta).coerceAtLeast(0))

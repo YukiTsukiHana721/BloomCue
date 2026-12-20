@@ -35,6 +35,8 @@ class Library(app:Application):AndroidViewModel(app){
   SavedOption(prefs.getString(key,default)?:default){prefs.edit().putString(key,it).apply()}
  }
  var targetDate by setting("目标日期","")
+ var themeName by setting("主题颜色",themePalettes.first().name)
+ val palette get()=paletteFor(themeName)
  var saying by mutableStateOf(sayings.first())
   private set
  fun refreshSaying(){
@@ -75,10 +77,15 @@ class Library(app:Application):AndroidViewModel(app){
   if(clips.none{it.id==last})last=""
   save()
  }
- fun group(old:String,new:String){
-  if(new in groups){notice="分类已存在";return}
-  groups=if(old.isBlank())groups+new else groups.map{if(it==old)new else it}.filter{it.isNotBlank()}
-  if(old.isNotBlank())move(clips.filter{it.group==old}.map{it.id}.toSet(),new)
+ fun createGroup(name:String){
+  if(name in groups){notice="分类已存在";return}
+  groups=groups+name
+  save()
+ }
+ fun deleteGroup(name:String){
+  if(name !in groups)return
+  groups=groups-name
+  clips=unassignGroup(clips,name)
   save()
  }
  fun add(n:Note){notes=listOf(n)+notes.filterNot{it.id==n.id};save();notice="已保存到笔记"}

@@ -4,14 +4,13 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -51,23 +50,19 @@ import android.content.pm.ActivityInfo
 class MainActivity:ComponentActivity(){
  val db by viewModels<Library>()
  var foreground by mutableStateOf(false)
+ private var launching by mutableStateOf(false)
  override fun onStart(){super.onStart();db.refreshSaying();db.updates.checkIfDue()}
+ override fun onStop(){launching=false;super.onStop()}
  override fun onResume(){super.onResume();foreground=true;db.date()}
  override fun onPause(){foreground=false;super.onPause()}
  override fun onCreate(state:Bundle?){
   super.onCreate(state);enableEdgeToEdge()
+  launching=state==null && android.animation.ValueAnimator.areAnimatorsEnabled()
   setContent{
    val d=db
    var mode by option(d,"外观","浅色")
    val dark=mode=="深色"||mode=="跟随系统"&&isSystemInDarkTheme()
-   val colors=if(dark) darkColorScheme(primary=Color(0xffffb4ca),background=Color(0xff1d181b),
-    surface=Color(0xff292226),primaryContainer=Color(0xff553042),onPrimaryContainer=Color.White,
-    secondaryContainer=Color(0xff553042),onSecondaryContainer=Color(0xffffd9e6))
-    else lightColorScheme(primary=Color(0xff984060),background=Color(0xfffff9fb),surface=Color.White,
-     onBackground=Color(0xff30242a),onSurface=Color(0xff30242a),onSurfaceVariant=Color(0xff65515a),
-     primaryContainer=Color(0xffffe5ee),surfaceTint=Color.White,onPrimaryContainer=Color(0xff762745),
-     secondaryContainer=Color(0xffffe5ee),onSecondaryContainer=Color(0xff762745),
-     outlineVariant=Color(0xffeadde2),outline=Color(0xff846f77))
+   val colors=remember(d.palette,dark){d.palette.scheme(dark)}
    MaterialTheme(colorScheme=colors){
     var playing by remember{mutableStateOf("")}
     var tab by remember{mutableIntStateOf(0)}
@@ -81,7 +76,7 @@ class MainActivity:ComponentActivity(){
     LaunchedEffect(Unit){while(true){delay(30000);d.date()}}
     LaunchedEffect(d.notice){if(d.notice!=""){Toast.makeText(this@MainActivity,d.notice,Toast.LENGTH_SHORT).show();d.notice=""}}
     val tabs=listOf("视频","笔记","今日吃什么","文件管理","设置")
-    val icons=listOf(Icons.Rounded.PlayCircle,Icons.Rounded.AutoStories,Icons.Rounded.Restaurant,Icons.Rounded.Folder,Icons.Rounded.Tune)
+    val icons=listOf(BloomIcons.Video,BloomIcons.Notes,BloomIcons.Meal,BloomIcons.Folder,BloomIcons.Settings)
     val open:(String)->Unit={playing=it}
     val back={selected=emptySet<String>();page=null;all=false}
     BackHandler(playing==""&&(page!=null||tab!=0||all)){if(selected.isNotEmpty())selected=emptySet() else if(page!=null||all)back() else tab=0}
@@ -108,7 +103,7 @@ class MainActivity:ComponentActivity(){
       SelectionActions(d,pg,selection,selection.size==list.size,
        selectAll={selected=list.map{it.id}.toSet()},cancel={selected=emptySet()})
      }else NavigationBar(tonalElevation=0.dp,containerColor=colors.surface,windowInsets=WindowInsets.navigationBars){
-      tabs.forEachIndexed{i,t->NavigationBarItem(tab==i,{tab=i;back()},{Icon(icons[i],null)},label={TabLabel(t)},colors=NavigationBarItemDefaults.colors(indicatorColor=colors.primaryContainer))}
+      tabs.forEachIndexed{i,t->NavigationBarItem(tab==i,{tab=i;back()},{Icon(icons[i],null,Modifier.size(26.dp))},label={TabLabel(t)},colors=NavigationBarItemDefaults.colors(indicatorColor=colors.primaryContainer))}
      }
     }){pad->
      Box(Modifier.fillMaxSize().padding(pad)){
@@ -117,13 +112,13 @@ class MainActivity:ComponentActivity(){
       Spacer(Modifier.height(8.dp))
       if(pg!=null){
        Row(verticalAlignment=Alignment.CenterVertically){
-        IconButton({if(selected.isNotEmpty())selected=emptySet() else back()}){Icon(Icons.Rounded.ArrowBack,"返回")}
+        IconButton({if(selected.isNotEmpty())selected=emptySet() else back()}){Icon(BloomIcons.Back,"返回")}
         Text(if(pg=="*")"全部视频" else pg.ifEmpty{"未分类"},Modifier.weight(1f),fontSize=20.sp,maxLines=1)
         if(pg in d.groups&&selected.isEmpty())IconButton({
          target=pg
          picker.launch(arrayOf("video/*"))
         },enabled=!d.busy){
-         Icon(Icons.Rounded.Add,"添加到当前分类",Modifier.size(22.dp))
+         Icon(BloomIcons.Add,"添加到当前分类",Modifier.size(22.dp))
         }
        }
        val remain=list.filterNot{it.done}.sumOf{(it.duration-it.pos).coerceAtLeast(0)}
@@ -153,18 +148,24 @@ class MainActivity:ComponentActivity(){
        3->{
         Heading("文件管理")
         FilledTonalButton({scanning=true},Modifier.fillMaxWidth().height(48.dp),enabled=!d.busy){
-         Icon(Icons.Rounded.VideoLibrary,null,Modifier.size(19.dp))
+         Icon(BloomIcons.Library,null,Modifier.size(19.dp))
          Spacer(Modifier.width(8.dp))
          Text("扫描视频")
         }
         if(d.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-        Row(verticalAlignment=Alignment.CenterVertically){Text("分类文件夹",Modifier.weight(1f));TextButton({edit=""}){Text("＋ 新建分类")}}
+        Row(verticalAlignment=Alignment.CenterVertically){
+         Text("分类文件夹",Modifier.weight(1f))
+         TextButton({edit=""}){Icon(BloomIcons.Add,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("新建分类")}
+        }
         LazyColumn{
-         items(d.groups){g->Row(verticalAlignment=Alignment.CenterVertically){
-          Text(g,Modifier.weight(1f).clickable{page=g}.padding(vertical=15.dp))
-          Text(d.clips.count{it.group==g}.toString())
-          IconButton({edit=g}){Icon(Icons.Rounded.MoreVert,"管理分类")}
-         }}
+         items(d.groups,key={it}){g->
+          Row(Modifier.fillMaxWidth().combinedClickable(
+           onClick={page=g},onLongClickLabel="管理分类",onLongClick={edit=g}
+          ).padding(vertical=15.dp),verticalAlignment=Alignment.CenterVertically){
+           Text(g,Modifier.weight(1f).padding(end=12.dp))
+           Text(d.clips.count{it.group==g}.toString())
+          }
+         }
          item{HorizontalDivider();Line("全部视频",d.clips.size.toString()){page="*"};Line("未分类视频",d.clips.count{it.group==""}.toString()){page=""}}
         }
        }
@@ -173,28 +174,44 @@ class MainActivity:ComponentActivity(){
      }
      }
     }
-    if(clip==null)UpdateDialog(d.updates)
+    if(launching)LaunchAnimation{launching=false}
+    else if(clip==null)UpdateDialog(d.updates)
     edit?.let{old->
      if(old.isEmpty())NewGroupDialog(d,{edit=null}){edit=null;page=it}
-     else PopupBox("管理分类",{edit=null}){
-      var name by remember(old){mutableStateOf(old)}
-      OutlinedTextField(name,{name=it},singleLine=true,label={Text("名称")})
-      Button({d.group(old,name.trim());edit=null},enabled=name.trim() !in listOf("","*",old)){Text("保存")}
-      if(old!=""){
-       TextButton({d.groups=listOf(old)+(d.groups-old);d.save();edit=null}){Text("置顶")}
-       TextButton({d.group(old,"");edit=null}){Text("删除分类，保留所有视频")}
-      }
+     else CategoryDialog(old,close={edit=null}){
+      d.deleteGroup(old)
+      edit=null
      }
     }
    }
   }
  }
 }
+@Composable private fun CategoryDialog(name:String,close:()->Unit,delete:()->Unit){
+ var confirming by remember(name){mutableStateOf(false)}
+ if(!confirming){
+  AlertDialog(onDismissRequest=close,title={Text(name)},
+   dismissButton={TextButton(close){Text("取消")}},
+   confirmButton={TextButton({confirming=true}){Text("删除分类",color=MaterialTheme.colorScheme.error)}})
+ }else{
+  AlertDialog(onDismissRequest=close,title={Text("确认删除分类？")},
+   text={Text("删除「$name」后，里面的视频会移到「未分类」。本地文件、播放进度和笔记都会保留。")},
+   dismissButton={TextButton(close){Text("取消")}},
+   confirmButton={
+    Button(delete,colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,
+     contentColor=MaterialTheme.colorScheme.onError)){Text("确认删除")}
+   })
+ }
+}
+
 @Composable fun option(d:Library,k:String,def:String)=remember(d,k){d.setting(k,def)}
 @Composable fun Heading(s:String){Text(s,Modifier.padding(vertical=12.dp),fontSize=27.sp,fontWeight=FontWeight.Bold)}
-@Composable fun Line(s:String,v:String,click:()->Unit){
+@Composable fun Line(s:String,v:String,icon:ImageVector?=null,click:()->Unit){
  Row(Modifier.fillMaxWidth().clickable(onClick=click).padding(vertical=13.dp),verticalAlignment=Alignment.CenterVertically){
-  Text(s,Modifier.weight(1f));Text(v,color=MaterialTheme.colorScheme.primary,fontWeight=FontWeight.Medium)
+  Text(s,Modifier.weight(1f))
+  val accent=MaterialTheme.colorScheme.primary
+  if(v.isNotEmpty())Text(v,color=accent,fontWeight=FontWeight.Medium)
+  if(icon!=null)Icon(icon,null,Modifier.size(20.dp),tint=accent)
  }
 }
 @Composable fun PopupBox(title:String,close:()->Unit,body:@Composable ColumnScope.()->Unit){
@@ -212,7 +229,7 @@ class MainActivity:ComponentActivity(){
  }
  Box(m.clip(RoundedCornerShape(18.dp)).background(Color(0xff46333c)),contentAlignment=Alignment.Center){
   bmp?.let{Image(it.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)}
-  Icon(Icons.Rounded.PlayCircle,"播放",Modifier.fillMaxHeight(.35f).aspectRatio(1f),tint=Color.White)
+  Icon(BloomIcons.PlayCircle,"播放",Modifier.fillMaxHeight(.35f).aspectRatio(1f),tint=Color.White)
   if(c.duration>0)LinearProgressIndicator({c.pos.toFloat()/c.duration},Modifier.align(Alignment.BottomCenter).fillMaxWidth())
  }
 }

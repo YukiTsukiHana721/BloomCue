@@ -1,3 +1,4 @@
 <resources>
     <color name="launcher_blush">#FFDCE8</color>
+    <color name="launch_background">#FFF9FB</color>
 </resources>

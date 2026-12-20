@@ -32,7 +32,7 @@ fun openLink(context:Context,url:String){
   }
   Switch(updates.automatic,onCheckedChange=null)
  }
- Line("检查更新",updates.status.ifEmpty{"›"}){updates.checkNow()}
+ Line("检查更新",updates.status,if(updates.status.isEmpty())BloomIcons.Next else null){updates.checkNow()}
 }
 
 private fun install(context:Context,apk:File){

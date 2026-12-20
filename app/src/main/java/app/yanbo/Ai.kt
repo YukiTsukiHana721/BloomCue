@@ -4,8 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -149,7 +147,7 @@ private suspend fun Library.summarize(c:Clip,start:Long,end:Long):String{
    Button({d.add(Note(System.currentTimeMillis(),c.id,c.title,result))}){Text("保存到笔记")}
   }
   if(status!="正在分析…"){
-   options.take(4).forEach{v->Line(v,"›"){action=v}}
+   options.take(4).forEach{v->Line(v,"",BloomIcons.Next){action=v}}
    OutlinedTextField(q,{q=it},label={Text("向 AI 提问")})
    Button({action=options.last()},enabled=q.isNotBlank()){Text("发送问题")}
   }

@@ -13,8 +13,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,7 +40,7 @@ import kotlinx.coroutines.CancellationException
  val focus=remember{FocusRequester()}
  fun confirm(){
   if(valid){
-   d.group("",name)
+   d.createGroup(name)
    created(name)
   }
  }
@@ -136,7 +134,7 @@ private const val PARTIAL_VIDEO="android.permission.READ_MEDIA_VISUAL_USER_SELEC
  }){padding->
   Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp)){
    Row(verticalAlignment=Alignment.CenterVertically){
-    IconButton(close){Icon(Icons.Rounded.ArrowBack,"返回")}
+    IconButton(close){Icon(BloomIcons.Back,"返回")}
     Text("本机视频",Modifier.weight(1f),fontSize=21.sp)
     TextButton({selected=if(allVisible)selected-ids else selected+ids},enabled=!loading&&ids.isNotEmpty()){
      Text(if(allVisible)"取消全选" else if(query.isBlank())"全选" else "全选结果")
@@ -149,8 +147,8 @@ private const val PARTIAL_VIDEO="android.permission.READ_MEDIA_VISUAL_USER_SELEC
     OutlinedButton({activity.startActivity(Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+activity.packageName)))}){Text("打开权限设置")}
    }else{
     OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,
-     placeholder={Text("搜索视频或文件夹")},leadingIcon={Icon(Icons.Rounded.Search,null)},
-     trailingIcon={if(query!="")IconButton({query=""}){Icon(Icons.Rounded.Clear,"清空")}})
+     placeholder={Text("搜索视频或文件夹")},leadingIcon={Icon(BloomIcons.Search,null)},
+     trailingIcon={if(query!="")IconButton({query=""}){Icon(BloomIcons.Close,"清空")}})
     Text(if(videos.isEmpty())"没有找到已授权的视频" else "共 ${visible.size} 个视频",
      Modifier.padding(vertical=10.dp),fontSize=13.sp,color=colors.onSurfaceVariant)
     LazyColumn{
@@ -161,7 +159,7 @@ private const val PARTIAL_VIDEO="android.permission.READ_MEDIA_VISUAL_USER_SELEC
       Row(Modifier.fillMaxWidth().toggleable(checked,role=Role.Checkbox){
        selected=if(it)selected+c.id else selected-c.id
       }.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-       Icon(Icons.Rounded.Movie,null,Modifier.size(23.dp),tint=colors.primary)
+       Icon(BloomIcons.Video,null,Modifier.size(23.dp),tint=colors.primary)
        Column(Modifier.weight(1f).padding(horizontal=12.dp)){
         Text(c.title,maxLines=2,overflow=TextOverflow.Ellipsis)
         Text(listOfNotNull(item.folder.takeIf{it.isNotBlank()},stamp(c.duration),
@@ -180,7 +178,7 @@ private const val PARTIAL_VIDEO="android.permission.READ_MEDIA_VISUAL_USER_SELEC
   if(chosen.any{!library[videoKey(it.id)]?.group.isNullOrEmpty()}){
    Text("已分类的视频将移到所选分类，观看进度保留。",fontSize=13.sp)
   }
-  Line("新建分类","＋"){destination=false;create=true}
-  d.groups.forEach{g->Line(g,"›"){apply(g)}}
+  Line("新建分类","",BloomIcons.Add){destination=false;create=true}
+  d.groups.forEach{g->Line(g,"",BloomIcons.Next){apply(g)}}
  }
 }

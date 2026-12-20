@@ -7,8 +7,6 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -88,16 +86,16 @@ import kotlinx.coroutines.*
       Text(name,Modifier.padding(top=5.dp),fontSize=12.sp,color=color,textAlign=TextAlign.Center)
      }
     }
-    if(page!="")action(Icons.Rounded.FolderOff,"从分类中删除","remove",grouped>0)
-    action(Icons.Rounded.DriveFileMove,"转移到其他分类","move")
-    if(canDelete)action(Icons.Rounded.DeleteOutline,"从本地删除","delete")
+    if(page!="")action(BloomIcons.RemoveFolder,"从分类中删除","remove",grouped>0)
+    action(BloomIcons.MoveFolder,"转移到其他分类","move")
+    if(canDelete)action(BloomIcons.Delete,"从本地删除","delete")
    }
   }
  }
  when(dialog){
   "move"->PopupBox("转移到其他分类",{dialog=""}){
-   Line("新建分类","＋"){dialog="create"}
-   d.groups.filterNot{g->selection.all{it.group==g}}.forEach{g->Line(g,"›"){moveTo(g)}}
+   Line("新建分类","",BloomIcons.Add){dialog="create"}
+   d.groups.filterNot{g->selection.all{it.group==g}}.forEach{g->Line(g,"",BloomIcons.Next){moveTo(g)}}
   }
   "create"->NewGroupDialog(d,{dialog="move"}){moveTo(it)}
   "remove"->AlertDialog(

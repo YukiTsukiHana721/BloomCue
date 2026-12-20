@@ -14,7 +14,14 @@ import kotlinx.coroutines.delay
 import kotlin.math.*
 import kotlin.random.Random
 
-val effects=listOf("樱花飘落","下雨","下雪","枫叶飘落","关闭")
+// Keep the existing preference keys when changing the display names.
+val effects=mapOf(
+ "樱花飘落" to "落樱缤纷",
+ "下雨" to "烟雨霏霏",
+ "下雪" to "飞雪入梦",
+ "枫叶飘落" to "丹枫辞秋",
+ "关闭" to "关闭"
+)
 
 private class Flake(r:Random){
  val start=r.nextFloat()
@@ -24,21 +31,23 @@ private class Flake(r:Random){
  val speed=.8f+r.nextFloat()*.45f
 }
 
-@Composable fun HomeWeather(d:Library,dark:Boolean){
- val style by option(d,"首页特效",effects.first())
- if(style=="关闭"||!ValueAnimator.areAnimatorsEnabled())return
- val bits=remember(style){
-  val r=Random(873)
-  List(when(style){"下雨"->60;"下雪"->48;"枫叶飘落"->14;else->22}){Flake(r)}
- }
- val petal=remember{Path().apply{
+internal fun sakuraPetal()=Path().apply{
   moveTo(0f,1f)
   cubicTo(-.34f,.77f,-1.1f,-.48f,-.23f,-1f)
   lineTo(.02f,-.65f)
   lineTo(.23f,-1f)
   cubicTo(1.03f,-.56f,.64f,.65f,0f,1f)
   close()
- }}
+ }
+
+@Composable fun HomeWeather(d:Library,dark:Boolean){
+ val style by option(d,"首页特效",effects.keys.first())
+ if(style=="关闭"||!ValueAnimator.areAnimatorsEnabled())return
+ val bits=remember(style){
+  val r=Random(873)
+  List(when(style){"下雨"->60;"下雪"->48;"枫叶飘落"->14;else->22}){Flake(r)}
+ }
+ val petal=remember{ sakuraPetal() }
  val leaf=remember{Path().apply{
   moveTo(0f,-1.15f)
   lineTo(.18f,-.6f);lineTo(.37f,-.77f);lineTo(.26f,-.08f)

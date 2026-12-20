@@ -4,8 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -58,7 +56,7 @@ import androidx.compose.ui.window.DialogProperties
   if(selected.isNotEmpty()){
    TextButton({export=list.filter{it.id in selected}.reversed();pdf.launch("$exportName.pdf")}){Text("PDF")}
    TextButton({export=list.filter{it.id in selected}.reversed();md.launch("$exportName.zip")}){Text("Markdown")}
-   IconButton({confirm=true}){Icon(Icons.Rounded.Delete,"删除")}
+   IconButton({confirm=true}){Icon(BloomIcons.Delete,"删除")}
   }
  }
  LazyColumn{items(list,key={it.id}){n->

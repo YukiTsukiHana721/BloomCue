@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -51,7 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
     val frame=Modifier.fillMaxWidth().height((this@BoxWithConstraints.maxHeight*(if(short&&quote=="开").21f else .27f)).coerceAtMost(232.dp))
     if(c==null)Box(frame.clip(RoundedCornerShape(18.dp)).background(colors.primaryContainer).clickable(onClick=files),contentAlignment=Alignment.Center){
      Column(horizontalAlignment=Alignment.CenterHorizontally){
-      Icon(Icons.Rounded.VideoLibrary,null,Modifier.size(40.dp),tint=colors.primary)
+      Icon(BloomIcons.Library,null,Modifier.size(40.dp),tint=colors.primary)
       Text("添加第一节课",Modifier.padding(top=8.dp),color=colors.primary)
      }
     }else{
@@ -64,19 +62,28 @@ import androidx.compose.ui.platform.LocalDensity
    }
    Row(verticalAlignment=Alignment.CenterVertically){
     Text("我的分类",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.Bold)
-    TextButton(toggle){Text(if(all)"返回" else "全部  ›")}
+    TextButton(toggle){
+     Text(if(all)"返回" else "全部")
+     if(!all)Icon(BloomIcons.Next,null,Modifier.size(17.dp))
+    }
    }
-   if(d.groups.isEmpty())Line("在文件管理中新建分类","＋",files)
-   val edgeColor=if(colors.background.luminance()>.5f)Color(0x2263344c) else Color(0x66000000)
+   if(d.groups.isEmpty())Line("在文件管理中新建分类","",BloomIcons.Add,files)
+   val light=colors.background.luminance()>.5f
+   val edgeColor=if(light)colors.onSurfaceVariant.copy(alpha=.13f) else Color(0x66000000)
    val grid=Modifier.weight(1f)
    LazyVerticalGrid(GridCells.Fixed(2),if(d.groups.isEmpty())grid else grid.bottomShadow(edgeColor),
-    contentPadding=PaddingValues(bottom=16.dp),
-    horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    contentPadding=PaddingValues(start=12.dp,end=12.dp,bottom=16.dp),
+    horizontalArrangement=Arrangement.spacedBy(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
     itemsIndexed(d.groups){i,g->
      val list=d.clips.filter{it.group==g}
      val n=list.count{it.done}
-     Column(Modifier.aspectRatio(1f).clip(RoundedCornerShape(22.dp)).background(if(colors.background.luminance()>.5f)if(i%2==0)Color(0xfffceaf0) else Color(0xfff4edf8) else colors.primary.copy(alpha=.11f)).clickable{group(g)}.padding(16.dp),verticalArrangement=Arrangement.SpaceBetween){
-      Icon(listOf(Icons.Rounded.Functions,Icons.Rounded.School,Icons.Rounded.MenuBook,Icons.Rounded.Science)[i%4],null,Modifier.size(30.dp),tint=colors.primary)
+     val card=when{
+      !light->colors.primary.copy(alpha=.11f)
+      i%2==0->lerp(colors.surface,colors.primaryContainer,.77f)
+      else->d.palette.alternate
+     }
+     Column(Modifier.aspectRatio(1f).clip(RoundedCornerShape(22.dp)).background(card).clickable{group(g)}.padding(14.dp),verticalArrangement=Arrangement.SpaceBetween){
+      Icon(BloomIcons.Categories[i%BloomIcons.Categories.size],null,Modifier.size(30.dp),tint=colors.primary)
       Column{
        Text(g,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
        Text("$n / ${list.size}",Modifier.padding(vertical=5.dp),fontSize=13.sp,color=colors.primary)

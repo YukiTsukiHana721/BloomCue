@@ -4,6 +4,9 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
 data class Clip(val id:String,val title:String,val duration:Long=0,val group:String="",val pos:Long=0,val done:Boolean=false)
+fun Clip.startPosition()=if(done)0L else pos.coerceAtLeast(0L)
+fun unassignGroup(clips:List<Clip>,name:String)=
+ clips.map{if(it.group==name)it.copy(group="") else it}
 fun changeGroup(clips:List<Clip>,ids:Set<String>,group:String)=
  clips.map{if(it.id in ids)it.copy(group=group) else it}
 

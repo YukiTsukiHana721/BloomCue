@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -101,7 +99,7 @@ private val meals=listOf("早餐","午餐","晚餐")
    }
    Spacer(Modifier.height(22.dp))
    Button({saved=nextDishes(items.size,order).joinToString(",")},Modifier.fillMaxWidth().height(52.dp)){
-    Icon(Icons.Rounded.Shuffle,null,Modifier.size(20.dp))
+    Icon(BloomIcons.Shuffle,null,Modifier.size(20.dp))
     Spacer(Modifier.width(8.dp))
     Text("换一个",fontSize=16.sp)
    }

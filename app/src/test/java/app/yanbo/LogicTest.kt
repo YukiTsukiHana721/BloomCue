@@ -5,6 +5,20 @@ import org.junit.Assert.assertEquals
 import java.time.LocalDate
 
 class LogicTest{
+ @Test fun deletingCategoryPreservesVideosAndProgress(){
+  val lesson=Clip("1","第一课",60000L,"数学",12000L)
+  val finished=Clip("2","第二课",90000L,"数学",90000L,true)
+  val other=Clip("3","第三课",group="英语")
+  val clips=listOf(lesson,finished,other)
+  assertEquals(listOf(lesson.copy(group=""),finished.copy(group=""),other),unassignGroup(clips,"数学"))
+  assertEquals(clips,unassignGroup(clips,"空分类"))
+ }
+ @Test fun resumeUnfinishedClips(){
+  val clip=Clip("1","第一课",duration=60000L,pos=12000L)
+  assertEquals(12000L,clip.startPosition())
+  assertEquals(0L,clip.copy(done=true).startPosition())
+  assertEquals(0L,Clip("2","第二课").startPosition())
+ }
  @Test fun dateIsSavedBeforeNavigation(){
   var stored=""
   val state=SavedOption(stored){stored=it}
