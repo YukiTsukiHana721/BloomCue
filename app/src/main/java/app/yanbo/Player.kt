@@ -151,31 +151,33 @@ import kotlin.math.*
   }
   Box(Modifier.fillMaxSize().pointerInput(locked,skip,panel,landscape){
    coroutineScope{
-    // Only defer taps that can start a double tap. Side taps seek immediately.
+    // Remember the state at touch-down so controls fading mid-tap cannot trigger a seek.
+    var controlsAtPress=false
     var pending:Job?=null
     val timeout=viewConfiguration.doubleTapTimeoutMillis
     detectTapGestures(onTap={point->
-     val left=point.x<size.width/3f
-     val right=point.x>size.width*2f/3f
+     val x=point.x/size.width
+     val action=if(landscape&&scale==1f)landscapeTap(x,controlsAtPress||controls,p.isPlaying)
+      else TapAction.CENTER
      when{
       panel!=""->panel=""
       locked->controls=!controls
-      landscape&&scale==1f&&(left||right)->{
+      action!=TapAction.CENTER->{
        pending?.cancel()
-       tapSide(right)
+       if(action==TapAction.CONTROLS)controls=!controls else tapSide(action==TapAction.FORWARD)
       }
       pending?.isActive==true->{
        pending?.cancel()
        when{
         scale>1f->{scale=1f;pan=Offset.Zero}
-        left||right->tapSide(right)
+        !landscape&&(x<1f/3||x>2f/3)->tapSide(x>.5f)
         else->toggle()
        }
       }
       else->pending=launch{delay(timeout);controls=!controls}
      }
     },onLongPress={if(!locked&&panel.isEmpty()&&playbackEnabled()){jump=null;fast=true}},
-     onPress={try{tryAwaitRelease()}finally{fast=false}})
+     onPress={controlsAtPress=controls;try{tryAwaitRelease()}finally{fast=false}})
    }
   }.pointerInput(locked){
    if(!locked)detectTransformGestures{_,delta,z,_->
@@ -266,7 +268,7 @@ import kotlin.math.*
     else->Column(Modifier.verticalScroll(rememberScrollState())){
      Line("播放倍速",speed+"×"){panel="播放倍速"}
      Line("长按加速",hold+"×"){hold=next(hold,listOf("1.5","2.0","2.5","3.0","4.0"))}
-     Line(if(landscape)"单击快进后退" else "双击快进后退",skip+" 秒"){skip=next(skip,listOf("5","10","15","30","60"))}
+     Line(if(landscape)"边缘单击快进后退" else "双击快进后退",skip+" 秒"){skip=next(skip,listOf("5","10","15","30","60"))}
      Line("恢复回退",rewind+" 秒"){rewind=next(rewind,listOf("0","3","5","10"))}
      Line("画面比例",fit){fit=next(fit,listOf("适应","铺满","拉伸"))}
      Line("自动连播",auto){auto=flip(auto)}

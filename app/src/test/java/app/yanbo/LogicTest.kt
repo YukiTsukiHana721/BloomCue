@@ -5,6 +5,20 @@ import org.junit.Assert.assertEquals
 import java.time.LocalDate
 
 class LogicTest{
+ @Test fun singleTapSeekIsLimitedToOuterFifteenPercent(){
+  assertEquals(TapAction.BACK,landscapeTap(.149f,false,true))
+  assertEquals(TapAction.FORWARD,landscapeTap(.851f,false,true))
+  for(x in listOf(.15f,.25f,.5f,.75f,.85f)){
+   assertEquals(TapAction.CENTER,landscapeTap(x,false,true))
+  }
+ }
+ @Test fun edgeTapsCannotSeekWhenPausedOrControlsVisible(){
+  for(x in listOf(.05f,.95f)){
+   assertEquals(TapAction.CONTROLS,landscapeTap(x,true,true))
+   assertEquals(TapAction.CONTROLS,landscapeTap(x,false,false))
+   assertEquals(TapAction.CONTROLS,landscapeTap(x,true,false))
+  }
+ }
  @Test fun sideTapsUseConfiguredStepAndReportActualDistance(){
   assertEquals(SeekJump(25000,true,"快进 10 秒"),seekJump(15000,60000,true))
   assertEquals(SeekJump(5000,false,"后退 10 秒"),seekJump(15000,60000,false))

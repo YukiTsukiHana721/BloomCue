@@ -8,6 +8,15 @@ data class Clip(val id:String,val title:String,val duration:Long=0,val group:Str
 }
 fun Clip.startPosition()=if(done)0L else pos.coerceAtLeast(0L)
 const val DEFAULT_SKIP_SECONDS=10
+internal enum class TapAction { BACK, FORWARD, CONTROLS, CENTER }
+
+internal fun landscapeTap(x:Float,controlsVisible:Boolean,playing:Boolean):TapAction=when{
+ x in .15f.. .85f->TapAction.CENTER
+ controlsVisible||!playing->TapAction.CONTROLS
+ x<.15f->TapAction.BACK
+ else->TapAction.FORWARD
+}
+
 data class SeekJump(val target:Long,val forward:Boolean,val label:String)
 fun seekJump(position:Long,duration:Long,forward:Boolean,seconds:Int=DEFAULT_SKIP_SECONDS):SeekJump{
  val delta=seconds*1000L
