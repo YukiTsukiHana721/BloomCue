@@ -11,8 +11,8 @@ android {
   minSdk 26
   targetSdk 35
   testInstrumentationRunner 'app.yanbo.SmokeRunner'
-  versionCode 21
-  versionName "0.4.17"
+  versionCode 23
+  versionName "0.4.19"
  }
  buildTypes {
   release {

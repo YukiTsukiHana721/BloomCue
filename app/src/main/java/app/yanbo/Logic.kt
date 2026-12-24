@@ -2,6 +2,8 @@ package app.yanbo
 
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 data class Clip(val id:String,val title:String,val duration:Long=0,val group:String="",val pos:Long=0,val done:Boolean=false){
  val order=natural(title)
@@ -18,6 +20,13 @@ internal fun landscapeTap(x:Float,controlsVisible:Boolean,playing:Boolean):TapAc
 }
 
 data class SeekJump(val target:Long,val forward:Boolean,val label:String)
+// A quarter of the screen corresponds to one configured skip, with one-second precision.
+internal fun swipeSeconds(dx:Float,dy:Float,width:Int,threshold:Float,step:Int):Int{
+ if(width<=0||abs(dx)<threshold||abs(dx)<abs(dy)*1.6f)return 0
+ val seconds=(abs(dx)/width).coerceAtMost(1f)*4*step
+ return seconds.roundToInt().coerceAtLeast(1)*if(dx<0)-1 else 1
+}
+
 fun seekJump(position:Long,duration:Long,forward:Boolean,seconds:Int=DEFAULT_SKIP_SECONDS):SeekJump{
  val delta=seconds*1000L
  val target=(position+if(forward)delta else -delta).coerceIn(0L,duration.takeIf{it>0}?:Long.MAX_VALUE)
@@ -48,7 +57,8 @@ fun removeDeleted(clips:List<Clip>,confirmed:Set<String>):List<Clip>{
  return clips.filterNot{videoKey(it.id) in keys}
 }
 
-fun localDeleteAllowed(page:String,selection:List<Clip>)=page=="*"&&selection.isNotEmpty()
+fun List<Clip>.folderMembers()=filter{it.group.isNotEmpty()}
+
 data class ScanItem(val clip:Clip,val folder:String)
 private val mediaId=Regex("""content://media/(?:external|external_primary)/video/media/(\d+)""")
 private val documentId=Regex("""content://com\.android\.providers\.media\.documents/document/video(?:%3[Aa]|:)(\d+)""")

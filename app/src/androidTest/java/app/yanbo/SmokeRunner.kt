@@ -3,7 +3,11 @@ package app.yanbo
 import android.app.*
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.view.descendants
+import androidx.media3.ui.PlayerView
 import java.io.*
 import android.net.Uri
 
@@ -26,6 +30,40 @@ class SmokeRunner:Instrumentation(){
   }
   error("Missing button: $name")
  }
+ @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+ private fun checkLandscapeGestures(a:MainActivity){
+  val root=a.window.decorView as android.view.ViewGroup
+  fun position():Long{
+   var ms=-1L
+   runOnMainSync{ms=root.descendants.filterIsInstance<PlayerView>().first().player!!.currentPosition}
+   return ms
+  }
+  fun swipe(direction:Int):Long{
+   check(root.width>root.height)
+   val from=position()
+   val start=SystemClock.uptimeMillis()
+   for(i in 0..10){
+    val action=when(i){0->MotionEvent.ACTION_DOWN;10->MotionEvent.ACTION_UP;else->MotionEvent.ACTION_MOVE}
+    val event=MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,
+     root.width*(.5f+direction*(i-5)/40f),root.height*.5f,0)
+    try{sendPointerSync(event)}finally{event.recycle()}
+    Thread.sleep(24)
+   }
+   Thread.sleep(150)
+   return position()-from
+  }
+  click("锁定")
+  click("暂停播放")
+  Thread.sleep(300)
+  check(find(uiAutomation.rootInActiveWindow,"播放设置")==null)
+  check(swipe(1)==0L){"Locked pause moved"}
+  click("继续播放")
+  Thread.sleep(500)
+  check(swipe(-1) in 0L..2500L){"Locked swipe moved"}
+  click("解锁")
+  check(swipe(1) in 8500L..12000L){"Right swipe did not advance"}
+  check(swipe(-1) in -11500L..-8000L){"Left swipe did not rewind"}
+ }
  override fun onStart(){
   val out=Bundle()
   val app=targetContext
@@ -45,7 +83,8 @@ class SmokeRunner:Instrumentation(){
    }
    Thread.sleep(1500)
    click("播放")
-   Thread.sleep(2200)
+   Thread.sleep(1500)
+   checkLandscapeGestures(a)
    click("播放设置")
    click("自动连播")
    click("关闭")

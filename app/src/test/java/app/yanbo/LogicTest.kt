@@ -5,6 +5,18 @@ import org.junit.Assert.assertEquals
 import java.time.LocalDate
 
 class LogicTest{
+ @Test fun horizontalSwipeScalesWithDistanceAndConfiguredStep(){
+  assertEquals(10,swipeSeconds(250f,0f,1000,32f,10))
+  assertEquals(-10,swipeSeconds(-500f,25f,2000,64f,10))
+  assertEquals(30,swipeSeconds(500f,50f,1000,32f,15))
+  assertEquals(60000L,seekJump(52000,60000,true,swipeSeconds(250f,0f,1000,32f,10)).target)
+ }
+ @Test fun incidentalMovementDoesNotSeek(){
+  assertEquals(0,swipeSeconds(31f,0f,1000,32f,10))
+  assertEquals(0,swipeSeconds(10f,170f,1000,32f,10))
+  assertEquals(0,swipeSeconds(-100f,90f,1000,32f,10))
+  assertEquals(0,swipeSeconds(0f,0f,1000,32f,10))
+ }
  @Test fun singleTapSeekIsLimitedToOuterFifteenPercent(){
   assertEquals(TapAction.BACK,landscapeTap(.149f,false,true))
   assertEquals(TapAction.FORWARD,landscapeTap(.851f,false,true))
@@ -148,10 +160,25 @@ class LogicTest{
   val removed=changeGroup(moved,setOf("a","b"),"")
   assertEquals(listOf(a.copy(group=""),b.copy(group="")),removed)
  }
- @Test fun localDeleteIsRestrictedToAllVideos(){
+ @Test fun folderRemovalOnlyAffectsSelectedMembers(){
+  val a=Clip("a","第一课",60000,"数学",15000)
+  val b=Clip("b","第二课",60000,"",20000)
+  val c=Clip("c","第三课",60000,"英语",60000,true)
+  val other=Clip("d","第四课",60000,"数学")
+  val selected=listOf(a,b,c)
+  assertEquals(listOf(a,c),selected.folderMembers())
+  assertEquals(emptyList<Clip>(),listOf(b).folderMembers())
+  val ids=selected.folderMembers().map{it.id}.toSet()
+  assertEquals(listOf(a.copy(group=""),b,c.copy(group=""),other),changeGroup(selected+other,ids,""))
+ }
+ @Test fun localDeleteOnlyRemovesConfirmedFilesAcrossFolders(){
+  val a=Clip("a","第一课",group="数学")
+  val b=Clip("b","第二课")
+  val c=Clip("c","第三课",group="英语")
+  assertEquals(listOf(c),removeDeleted(listOf(a,b,c),setOf("a","b")))
+ }
+ @Test fun cancelledAndPartialLocalDeletesKeepRemainingVideos(){
   val list=listOf(Clip("a","a"),Clip("b","b"))
-  check(!localDeleteAllowed("数学",list)&&!localDeleteAllowed("",list))
-  check(!localDeleteAllowed("*",emptyList())&&localDeleteAllowed("*",list))
   assertEquals(list,removeDeleted(list,emptySet()))
   assertEquals(list.takeLast(1),removeDeleted(list,setOf("a")))
  }

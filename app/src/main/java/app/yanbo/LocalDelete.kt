@@ -44,7 +44,7 @@ private fun deleteOne(resolver:ContentResolver,target:Target):Boolean{
  else DocumentsContract.deleteDocument(resolver,uri)
 }
 
-// Called only after the separate, destructive confirmation in All Videos.
+// Called only after explicit confirmation to delete the original files.
 // Android 11+ performs the actual MediaStore delete before returning RESULT_OK.
 suspend fun deleteLocal(
  d:Library,selection:List<Clip>,removed:MutableSet<String>,

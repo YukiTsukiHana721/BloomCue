@@ -97,12 +97,13 @@ class MainActivity:ComponentActivity(){
     val list=remember(folderVideos,folderQuery){folderVideos.searchTitles(folderQuery)}
     val selection=remember(list,selected){list.filter{it.id in selected}}
     if(clip!=null){
-     key(playing){Player(d,clip,foreground,open){playing=""}}
+     val playerLock=remember{mutableStateOf(false)}
+     key(playing){Player(d,clip,foreground,playerLock,open){playing=""}}
     }else if(scanning){
      VideoScanner(d,{scanning=false}){g->scanning=false;page=g}
     }else Scaffold(bottomBar={
      if(pg!=null&&selection.isNotEmpty()){
-      SelectionActions(d,pg,selection,selection.size==list.size,
+      SelectionActions(d,selection,selection.size==list.size,
        selectAll={selected=list.map{it.id}.toSet()},cancel={selected=emptySet()})
      }else NavigationBar(tonalElevation=0.dp,containerColor=colors.surface,windowInsets=WindowInsets.navigationBars){
       tabs.forEachIndexed{i,t->NavigationBarItem(tab==i,{tab=i;back()},{Icon(icons[i],null,Modifier.size(26.dp))},label={TabLabel(t)},colors=NavigationBarItemDefaults.colors(indicatorColor=colors.primaryContainer))}

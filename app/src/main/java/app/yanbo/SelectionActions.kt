@@ -18,13 +18,12 @@ import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.*
 
 @Composable fun SelectionActions(
- d:Library,page:String,selection:List<Clip>,allSelected:Boolean,
+ d:Library,selection:List<Clip>,allSelected:Boolean,
  selectAll:()->Unit,cancel:()->Unit
 ){
  val colors=MaterialTheme.colorScheme
  val ids=remember(selection){selection.map{it.id}.toSet()}
- val grouped=selection.count{it.group.isNotEmpty()}
- val canDelete=localDeleteAllowed(page,selection)
+ val grouped=remember(selection){selection.folderMembers()}
  var dialog by remember{mutableStateOf("")}
  val scope=rememberCoroutineScope()
  var waiting by remember{mutableStateOf<CompletableDeferred<Boolean>?>(null)}
@@ -42,12 +41,17 @@ import kotlinx.coroutines.*
   }finally{waiting=null}
  }
  fun moveTo(group:String){
-  d.move(ids,group)
-  d.notice=if(group.isEmpty())"已从分类移除 $grouped 个视频，本地文件已保留" else "已转移到「$group」"
+  if(group.isEmpty()){
+   d.move(grouped.map{it.id}.toSet(),"")
+   d.notice="已从文件夹移除 ${grouped.size} 个视频，本地文件已保留"
+  }else{
+   d.move(ids,group)
+   d.notice="已转移到「$group」"
+  }
   cancel()
  }
  fun delete(){
-  if(!canDelete)return
+  if(ids.isEmpty()||dialog!="delete")return
   dialog="busy"
   scope.launch{
    val removed=mutableSetOf<String>()
@@ -86,9 +90,9 @@ import kotlinx.coroutines.*
       Text(name,Modifier.padding(top=5.dp),fontSize=12.sp,color=color,textAlign=TextAlign.Center)
      }
     }
-    if(page!="")action(BloomIcons.RemoveFolder,"从分类中删除","remove",grouped>0)
+    action(BloomIcons.RemoveFolder,"从文件夹移除","remove",grouped.isNotEmpty())
     action(BloomIcons.MoveFolder,"转移到其他分类","move")
-    if(canDelete)action(BloomIcons.Delete,"从本地删除","delete")
+    action(BloomIcons.Delete,"本地删除","delete")
    }
   }
  }
@@ -100,12 +104,12 @@ import kotlinx.coroutines.*
   "create"->NewGroupDialog(d,{dialog="move"}){moveTo(it)}
   "remove"->AlertDialog(
    onDismissRequest={dialog=""},
-   title={Text("从分类中删除？")},
-   text={Text("$grouped 个视频将移至「未分类」，本地文件、播放进度和笔记都会保留。")},
+   title={Text("从文件夹移除 ${grouped.size} 个视频？")},
+   text={Text("移除后可在「未分类」和「全部视频」中找到。本地文件、播放进度和笔记都会保留。")},
    dismissButton={TextButton({dialog=""}){Text("取消")}},
-   confirmButton={Button({moveTo("")}){Text("移出分类")}}
+   confirmButton={Button({moveTo("")}){Text("确认移除")}}
   )
-  "delete"->if(canDelete)AlertDialog(
+  "delete"->AlertDialog(
    onDismissRequest={dialog=""},
    title={Text("从本地删除 ${ids.size} 个视频？")},
    text={Column{

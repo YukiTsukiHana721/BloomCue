@@ -23,6 +23,7 @@ import android.net.Uri
 import kotlinx.coroutines.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.geometry.Offset
 import androidx.core.view.*
@@ -39,7 +40,7 @@ import androidx.compose.ui.Alignment
 import kotlin.math.*
 
 @androidx.annotation.OptIn(UnstableApi::class)
-@Composable fun Player(d:Library,c:Clip,active:Boolean,open:(String)->Unit,exit:()->Unit){
+@Composable fun Player(d:Library,c:Clip,active:Boolean,playerLock:MutableState<Boolean>,open:(String)->Unit,exit:()->Unit){
  val a=LocalContext.current as MainActivity
  val p=remember{ExoPlayer.Builder(a).build()}
  val view=remember{a.layoutInflater.inflate(R.layout.video,null) as PlayerView}
@@ -54,9 +55,10 @@ import kotlin.math.*
  var fit by option(d,"比例","适应")
  var panel by remember{mutableStateOf("")}
  var controls by remember{mutableStateOf(true)}
- var locked by remember{mutableStateOf(false)}
+ var locked by playerLock
  var fast by remember{mutableStateOf(false)}
  var jump by remember{mutableStateOf<SeekJump?>(null)}
+ var swipe by remember{mutableStateOf<SeekJump?>(null)}
  var hideJump by remember{mutableStateOf<Job?>(null)}
  var running by remember{mutableStateOf(false)}
  var pos by remember{mutableLongStateOf(c.pos)}
@@ -67,17 +69,22 @@ import kotlin.math.*
  var error by remember{mutableStateOf("")}
  val scope=rememberCoroutineScope()
  fun playbackEnabled()=p.playWhenReady&&p.playbackState!=androidx.media3.common.Player.STATE_ENDED
- fun tapSide(forward:Boolean){
-  if(!playbackEnabled()){
-   controls=!controls
-   return
-  }
-  val step=seekJump(p.currentPosition,p.duration,forward,skip.toInt())
+ fun applyJump(step:SeekJump){
   if(step.target!=p.currentPosition)p.seekTo(step.target)
   pos=step.target
   jump=step
   hideJump?.cancel()
   hideJump=scope.launch{delay(850);jump=null}
+ }
+ fun tapSide(forward:Boolean){
+  if(playbackEnabled())applyJump(seekJump(p.currentPosition,p.duration,forward,skip.toInt()))
+  else controls=!controls
+ }
+ fun setLock(value:Boolean){
+  jump=null
+  fast=false
+  locked=value
+  controls=!value
  }
  val list=remember{d.clips.filter{it.group==c.group}.sortedBy{it.order}}
  val following=list.getOrNull(list.indexOfFirst{it.id==c.id}+1)
@@ -97,7 +104,7 @@ import kotlin.math.*
    if(ok)d.add(n) else d.notice="截图保存失败"
   }
  }
- BackHandler{if(panel!="")panel="" else if(locked)locked=false else exit()}
+ BackHandler{if(panel!="")panel="" else if(locked)setLock(false) else exit()}
  DisposableEffect(Unit){
   val bars=WindowCompat.getInsetsController(window,window.decorView)
   bars.systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -150,6 +157,7 @@ import kotlin.math.*
    it.resizeMode=when(fit){"铺满"->AspectRatioFrameLayout.RESIZE_MODE_ZOOM;"拉伸"->AspectRatioFrameLayout.RESIZE_MODE_FILL;else->AspectRatioFrameLayout.RESIZE_MODE_FIT}
   }
   Box(Modifier.fillMaxSize().pointerInput(locked,skip,panel,landscape){
+   if(locked)return@pointerInput
    coroutineScope{
     // Remember the state at touch-down so controls fading mid-tap cannot trigger a seek.
     var controlsAtPress=false
@@ -161,7 +169,6 @@ import kotlin.math.*
       else TapAction.CENTER
      when{
       panel!=""->panel=""
-      locked->controls=!controls
       action!=TapAction.CENTER->{
        pending?.cancel()
        if(action==TapAction.CONTROLS)controls=!controls else tapSide(action==TapAction.FORWARD)
@@ -179,18 +186,55 @@ import kotlin.math.*
     },onLongPress={if(!locked&&panel.isEmpty()&&playbackEnabled()){jump=null;fast=true}},
      onPress={controlsAtPress=controls;try{tryAwaitRelease()}finally{fast=false}})
    }
-  }.pointerInput(locked){
-   if(!locked)detectTransformGestures{_,delta,z,_->
+  }.pointerInput(locked,panel){
+   if(!locked&&panel.isEmpty())detectTransformGestures{_,delta,z,_->
     scale=(scale*z).coerceIn(1f,4f)
     val w=size.width*(scale-1)/2;val h=size.height*(scale-1)/2
     pan=Offset((pan.x+delta.x).coerceIn(-w,w),(pan.y+delta.y).coerceIn(-h,h))
    }
+  }.pointerInput(locked,landscape,panel,active,skip){
+   if(locked||!landscape||panel.isNotEmpty()||!active)return@pointerInput
+   val threshold=max(24.dp.toPx(),viewConfiguration.touchSlop*2)
+   // Observe before the pan detector consumes motion. A second finger hands off to zoom.
+   awaitEachGesture{
+    val down=awaitFirstDown(pass=PointerEventPass.Initial)
+    if(!p.isPlaying||!p.isCurrentMediaItemSeekable||p.duration<=0||scale!=1f||drag!=null)return@awaitEachGesture
+    val origin=p.currentPosition
+    var lastSeconds=0
+    try{
+     while(true){
+      val change=awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull()?:break
+      if(change.id!=down.id||change.isConsumed||fast||scale!=1f||!p.isPlaying||drag!=null)break
+      val delta=change.position-down.position
+      if(abs(delta.y)>viewConfiguration.touchSlop&&abs(delta.y)>abs(delta.x))break
+      val seconds=swipeSeconds(delta.x,delta.y,size.width,threshold,skip.toInt())
+      if(seconds!=lastSeconds){
+       jump=null
+       swipe=if(seconds==0)null else seekJump(origin,p.duration,seconds>0,abs(seconds))
+       lastSeconds=seconds
+      }
+      if(!change.pressed){
+       swipe?.let{change.consume();applyJump(it)}
+       break
+      }
+     }
+    }finally{swipe=null}
+   }
   })
   if(error!="")Text(error,Modifier.align(Alignment.Center),color=white)
   if(fast)PlaybackHint(hold+"× 快进",Modifier.align(Alignment.TopCenter).padding(top=12.dp))
-  if(controls&&!fast&&panel=="")CompositionLocalProvider(LocalContentColor provides white){
+  if(locked&&landscape){
+   IconButton({toggle()},Modifier.align(Alignment.TopCenter).padding(top=4.dp).size(48.dp)){
+    Box(Modifier.size(36.dp).background(Color.Black.copy(alpha=.55f),CircleShape),
+     contentAlignment=Alignment.Center){
+     Icon(if(running)BloomIcons.Pause else BloomIcons.Play,if(running)"暂停播放" else "继续播放",
+      Modifier.size(21.dp),tint=white)
+    }
+   }
+  }
+  if((controls||locked)&&!fast&&panel=="")CompositionLocalProvider(LocalContentColor provides white){
    val lockPosition=if(landscape)BiasAlignment(-1f,-.36f) else Alignment.CenterStart
-   IconButton({locked=!locked},Modifier.align(lockPosition).padding(start=12.dp).background(Color.Black.copy(.38f),RoundedCornerShape(30.dp))){
+   IconButton({setLock(!locked)},Modifier.align(lockPosition).padding(start=12.dp).background(Color.Black.copy(.38f),RoundedCornerShape(30.dp))){
     Icon(if(locked)BloomIcons.Lock else BloomIcons.Unlock,if(locked)"解锁" else "锁定")
    }
    if(!locked){
@@ -205,7 +249,7 @@ import kotlin.math.*
      IconButton({shot()}){Icon(BloomIcons.Camera,"截图")}
     }
     Column(Modifier.align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.86f)))).padding(horizontal=16.dp)){
-     PlaybackSlider(landscape,drag?:pos,len,{drag=it}){
+     PlaybackSlider(landscape,drag?:swipe?.target?:pos,len,{drag=it}){
       drag?.let{p.seekTo(it);pos=it}
       drag=null
      }
@@ -219,6 +263,9 @@ import kotlin.math.*
      }
     }
    }
+  }
+  swipe?.let{step->
+   PlaybackHint(step.label+"  ·  "+stamp(step.target),Modifier.align(Alignment.BottomCenter).padding(bottom=90.dp))
   }
   if(!locked&&panel.isEmpty())jump?.let{step->
    val edge=if(step.forward)Alignment.BottomEnd else Alignment.BottomStart
