@@ -52,13 +52,41 @@ class SmokeRunner:Instrumentation(){
    Thread.sleep(150)
    return position()-from
   }
+  fun tap(x:Float=.5f,y:Float=.5f){
+   val start=SystemClock.uptimeMillis()
+   for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){
+    val event=MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,root.width*x,root.height*y,0)
+    try{sendPointerSync(event)}finally{event.recycle()}
+    Thread.sleep(35)
+   }
+  }
+  fun doubleTap(x:Float){
+   tap(x)
+   Thread.sleep(55)
+   tap(x)
+   Thread.sleep(350)
+  }
+  fun isPlaying():Boolean{
+   var playing=false
+   runOnMainSync{playing=root.descendants.filterIsInstance<PlayerView>().first().player!!.isPlaying}
+   return playing
+  }
   click("锁定")
-  click("暂停播放")
   Thread.sleep(300)
+  check(find(uiAutomation.rootInActiveWindow,"暂停播放")==null)
+  tap(.5f,.08f)
+  Thread.sleep(400)
+  check(isPlaying()){"Single tap paused locked playback"}
+  doubleTap(.5f)
+  check(!isPlaying()){"Locked double tap did not pause"}
+  check(find(uiAutomation.rootInActiveWindow,"继续播放")==null)
   check(find(uiAutomation.rootInActiveWindow,"播放设置")==null)
   check(swipe(1)==0L){"Locked pause moved"}
-  click("继续播放")
+  tap(.1f);tap(.9f)
   Thread.sleep(500)
+  check(!isPlaying()){"Distant taps resumed playback"}
+  doubleTap(.9f)
+  check(isPlaying()){"Locked double tap did not resume"}
   check(swipe(-1) in 0L..2500L){"Locked swipe moved"}
   click("解锁")
   check(swipe(1) in 8500L..12000L){"Right swipe did not advance"}

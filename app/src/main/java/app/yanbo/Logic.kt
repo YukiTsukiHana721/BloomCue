@@ -8,7 +8,30 @@ import kotlin.math.roundToInt
 data class Clip(val id:String,val title:String,val duration:Long=0,val group:String="",val pos:Long=0,val done:Boolean=false){
  val order=natural(title)
 }
-fun Clip.startPosition()=if(done)0L else pos.coerceAtLeast(0L)
+fun Clip.startPosition()=if(duration>0&&pos>=duration)0L else pos.coerceAtLeast(0L)
+
+internal fun reachedCompletion(position:Long,duration:Long)=duration>0&&position>=duration-duration/20
+
+internal fun Clip.progress(position:Long,length:Long,ended:Boolean):Clip{
+ if(length<=0)return this
+ val time=if(ended)length else position.coerceIn(0L,length)
+ return copy(duration=length,pos=time,done=done||ended||reachedCompletion(time,length))
+}
+
+internal fun List<Clip>.markWatched(ids:Set<String>,watched:Boolean)=map{
+ if(it.id !in ids)it else it.copy(done=watched,
+  pos=if(!watched&&reachedCompletion(it.pos,it.duration))0L else it.pos)
+}
+
+internal fun rewindMillis(mode:String,pausedMs:Long):Long{
+ val seconds=mode.toIntOrNull()?:when{
+  pausedMs<5000->0
+  pausedMs<30000->2
+  pausedMs<180000->5
+  else->10
+ }
+ return seconds.coerceIn(0,10)*1000L
+}
 const val DEFAULT_SKIP_SECONDS=10
 internal enum class TapAction { BACK, FORWARD, CONTROLS, CENTER }
 

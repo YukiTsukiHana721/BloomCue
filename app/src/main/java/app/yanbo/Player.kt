@@ -1,6 +1,12 @@
 package app.yanbo
 
 import androidx.compose.foundation.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import android.os.SystemClock
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -24,6 +30,7 @@ import kotlinx.coroutines.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.geometry.Offset
 import androidx.core.view.*
@@ -32,6 +39,7 @@ import android.content.res.Configuration
 import android.view.*
 import android.graphics.Bitmap
 import androidx.media3.common.*
+import androidx.media3.common.Player as MediaPlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.compose.ui.draw.clipToBounds
 import androidx.media3.exoplayer.ExoPlayer
@@ -39,10 +47,38 @@ import androidx.media3.ui.*
 import androidx.compose.ui.Alignment
 import kotlin.math.*
 
+private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Unit){
+ var previousUp:Long?=null
+ var previousPoint=Offset.Zero
+ awaitEachGesture{
+  val down=awaitFirstDown()
+  val interval=previousUp?.let{down.uptimeMillis-it}
+  previousUp=null
+  // Without the unlocked pan detector, reject drags and extra fingers here.
+  if(currentEvent.changes.size!=1)return@awaitEachGesture
+  while(true){
+   val change=awaitPointerEvent().changes.singleOrNull()?:return@awaitEachGesture
+   if(change.id!=down.id||change.isConsumed||
+    change.uptimeMillis-down.uptimeMillis>=viewConfiguration.longPressTimeoutMillis||
+    (change.position-down.position).getDistance()>viewConfiguration.touchSlop)return@awaitEachGesture
+   if(!change.pressed){
+    if(interval!=null&&interval in viewConfiguration.doubleTapMinTimeMillis..viewConfiguration.doubleTapTimeoutMillis&&
+      (down.position-previousPoint).getDistance()<=radius){
+     toggle()
+    }else{
+     previousUp=change.uptimeMillis
+     previousPoint=down.position
+    }
+    break
+   }
+  }
+ }
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable fun Player(d:Library,c:Clip,active:Boolean,playerLock:MutableState<Boolean>,open:(String)->Unit,exit:()->Unit){
  val a=LocalContext.current as MainActivity
- val p=remember{ExoPlayer.Builder(a).build()}
+ val p=remember{ExoPlayer.Builder(a).setHandleAudioBecomingNoisy(true).build()}
  val view=remember{a.layoutInflater.inflate(R.layout.video,null) as PlayerView}
  val window=a.window
  var independent by option(d,"独立倍速","开")
@@ -50,11 +86,13 @@ import kotlin.math.*
  var hold by option(d,"长按","2.0")
  val landscape=LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
  var skip by option(d,if(landscape)"横屏单击跳转" else "快进",DEFAULT_SKIP_SECONDS.toString())
- var rewind by option(d,"回退","3")
+ var rewind by option(d,"恢复回退模式","智能")
+ var pausedAt by remember{mutableStateOf<Long?>(null)}
  var auto by option(d,"连播","开")
  var fit by option(d,"比例","适应")
  var panel by remember{mutableStateOf("")}
  var controls by remember{mutableStateOf(true)}
+ val barsVisible=remember{MutableTransitionState(!playerLock.value)}
  var locked by playerLock
  var fast by remember{mutableStateOf(false)}
  var jump by remember{mutableStateOf<SeekJump?>(null)}
@@ -64,6 +102,8 @@ import kotlin.math.*
  var pos by remember{mutableLongStateOf(c.pos)}
  var len by remember{mutableLongStateOf(c.duration)}
  var drag by remember{mutableStateOf<Long?>(null)}
+ var recentShot by remember{mutableStateOf<Note?>(null)}
+ var cropping by remember{mutableStateOf<Note?>(null)}
  var scale by remember{mutableFloatStateOf(1f)}
  var pan by remember{mutableStateOf(Offset.Zero)}
  var error by remember{mutableStateOf("")}
@@ -86,22 +126,28 @@ import kotlin.math.*
   locked=value
   controls=!value
  }
- val list=remember{d.clips.filter{it.group==c.group}.sortedBy{it.order}}
+ val list=remember(d.clips,c.group){d.clips.filter{it.group==c.group}.sortedBy{it.order}}
  val following=list.getOrNull(list.indexOfFirst{it.id==c.id}+1)
  fun persist(){
-  if(p.duration>0)d.update(c.copy(duration=p.duration,pos=p.currentPosition,done=p.playbackState==androidx.media3.common.Player.STATE_ENDED||p.currentPosition>=p.duration-500))
+  val current=d.clips.firstOrNull{it.id==c.id}?:return
+  if(p.duration>0)d.update(current.progress(p.currentPosition,p.duration,p.playbackState==androidx.media3.common.Player.STATE_ENDED))
  }
  fun toggle(){
   if(playbackEnabled()){jump=null;p.pause()}
-  else{p.seekTo(if(p.playbackState==androidx.media3.common.Player.STATE_ENDED)0 else (p.currentPosition-rewind.toLong()*1000).coerceAtLeast(0));p.play()}
+  else{
+   val back=pausedAt?.let{rewindMillis(rewind,SystemClock.elapsedRealtime()-it)}?:0L
+   if(p.playbackState==androidx.media3.common.Player.STATE_ENDED)p.seekTo(0)
+   else if(back>0)p.seekTo((p.currentPosition-back).coerceAtLeast(0))
+   p.play()
+  }
  }
  fun bitmap()=(view.videoSurfaceView as? TextureView)?.bitmap
  fun shot(){
-  val b=bitmap()?:return
-  val n=Note(System.currentTimeMillis(),c.id,c.title)
+  val b=bitmap()?:run{d.notice="当前画面暂时无法截图";return}
+  val n=Note(System.currentTimeMillis(),c.id,nextShotTitle(d.notes,c.id),course=c.group,lesson=c.title)
   scope.launch{
-   val ok=withContext(Dispatchers.IO){runCatching{d.image(n).outputStream().use{b.compress(Bitmap.CompressFormat.PNG,100,it)}}.getOrDefault(false)}
-   if(ok)d.add(n) else d.notice="截图保存失败"
+   val ok=withContext(Dispatchers.IO){try{runCatching{d.image(n).outputStream().use{b.compress(Bitmap.CompressFormat.PNG,100,it)}}.getOrDefault(false)}finally{b.recycle()}}
+   if(ok){d.add(n,notify=false);recentShot=n} else d.notice="截图保存失败"
   }
  }
  BackHandler{if(panel!="")panel="" else if(locked)setLock(false) else exit()}
@@ -115,6 +161,16 @@ import kotlin.math.*
   p.addListener(object:androidx.media3.common.Player.Listener{
    override fun onPlayerError(e:PlaybackException){error="无法播放 · "+e.errorCodeName+"\n请检查文件授权或视频编码"}
    override fun onIsPlayingChanged(value:Boolean){running=value;view.keepScreenOn=value}
+   override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){
+    pausedAt=if(playWhenReady)null else SystemClock.elapsedRealtime()
+    if(!playWhenReady){
+     fast=false
+     if(!locked)controls=true
+    }
+   }
+   override fun onPositionDiscontinuity(oldPosition:MediaPlayer.PositionInfo,newPosition:MediaPlayer.PositionInfo,reason:Int){
+    if(reason==MediaPlayer.DISCONTINUITY_REASON_SEEK&&!p.playWhenReady)pausedAt=null
+   }
   })
   p.setMediaItem(MediaItem.fromUri(Uri.parse(c.id)),c.startPosition())
   p.prepare();p.playWhenReady=active
@@ -126,7 +182,10 @@ import kotlin.math.*
  }
  LaunchedEffect(active){if(!active){p.pause();persist()}}
  LaunchedEffect(speed,fast){p.setPlaybackSpeed((if(fast)hold else speed).toFloat())}
- LaunchedEffect(controls,running,panel,drag){if(running&&panel==""&&drag==null){delay(3000);controls=false}}
+ LaunchedEffect(recentShot){if(recentShot!=null){delay(4500);recentShot=null}}
+ LaunchedEffect(controls,running,panel,drag!=null){if(running&&panel==""&&drag==null){delay(3000);controls=false}}
+ val foreground by rememberUpdatedState(active)
+ val watched by rememberUpdatedState(c.done)
  LaunchedEffect(Unit){
   var elapsed=0L
   var t=android.os.SystemClock.elapsedRealtime()
@@ -134,19 +193,20 @@ import kotlin.math.*
   while(true){
    delay(200)
    val now=android.os.SystemClock.elapsedRealtime()
-   if(p.isPlaying&&active)elapsed+=(now-t).coerceAtMost(500)
+   if(p.isPlaying&&foreground)elapsed+=(now-t).coerceAtMost(500)
    t=now
    if(elapsed>=1000){d.tick();elapsed-=1000}
    pos=p.currentPosition
    if(p.duration>0)len=p.duration
-   if(now-lastSave>=5000){persist();lastSave=now}
+   if(now-lastSave>=5000||(!watched&&reachedCompletion(pos,p.duration))){persist();lastSave=now}
    if(p.playbackState==androidx.media3.common.Player.STATE_ENDED){
     controls=true
-    if(auto=="开"&&following!=null&&active){open(following.id);break}
+    if(auto=="开"&&following!=null&&foreground&&cropping==null&&drag==null){open(following.id);break}
    }
   }
  }
  val white=Color.White
+ barsVisible.targetState=controls&&!locked&&!fast&&panel.isEmpty()
  MaterialTheme(colorScheme=remember(d.palette){d.palette.scheme(dark=true)}){
  val panelWidth=.42f
  val overlay=panel=="播放设置"||panel=="播放倍速"
@@ -156,8 +216,11 @@ import kotlin.math.*
   AndroidView({view},Modifier.fillMaxSize().graphicsLayer{scaleX=scale;scaleY=scale;translationX=pan.x;translationY=pan.y}){
    it.resizeMode=when(fit){"铺满"->AspectRatioFrameLayout.RESIZE_MODE_ZOOM;"拉伸"->AspectRatioFrameLayout.RESIZE_MODE_FILL;else->AspectRatioFrameLayout.RESIZE_MODE_FIT}
   }
-  Box(Modifier.fillMaxSize().pointerInput(locked,skip,panel,landscape){
-   if(locked)return@pointerInput
+  Box(Modifier.fillMaxSize().pointerInput(locked,skip,panel,landscape,active){
+   if(locked){
+    if(landscape&&active)lockedDoubleTap(ViewConfiguration.get(a).scaledDoubleTapSlop.toFloat()){toggle()}
+    return@pointerInput
+   }
    coroutineScope{
     // Remember the state at touch-down so controls fading mid-tap cannot trigger a seek.
     var controlsAtPress=false
@@ -184,7 +247,7 @@ import kotlin.math.*
       else->pending=launch{delay(timeout);controls=!controls}
      }
     },onLongPress={if(!locked&&panel.isEmpty()&&playbackEnabled()){jump=null;fast=true}},
-     onPress={controlsAtPress=controls;try{tryAwaitRelease()}finally{fast=false}})
+     onPress={controlsAtPress=controls||barsVisible.currentState;try{tryAwaitRelease()}finally{fast=false}})
    }
   }.pointerInput(locked,panel){
    if(!locked&&panel.isEmpty())detectTransformGestures{_,delta,z,_->
@@ -223,21 +286,13 @@ import kotlin.math.*
   })
   if(error!="")Text(error,Modifier.align(Alignment.Center),color=white)
   if(fast)PlaybackHint(hold+"× 快进",Modifier.align(Alignment.TopCenter).padding(top=12.dp))
-  if(locked&&landscape){
-   IconButton({toggle()},Modifier.align(Alignment.TopCenter).padding(top=4.dp).size(48.dp)){
-    Box(Modifier.size(36.dp).background(Color.Black.copy(alpha=.55f),CircleShape),
-     contentAlignment=Alignment.Center){
-     Icon(if(running)BloomIcons.Pause else BloomIcons.Play,if(running)"暂停播放" else "继续播放",
-      Modifier.size(21.dp),tint=white)
-    }
-   }
-  }
-  if((controls||locked)&&!fast&&panel=="")CompositionLocalProvider(LocalContentColor provides white){
+  if(!fast&&panel=="")CompositionLocalProvider(LocalContentColor provides white){
    val lockPosition=if(landscape)BiasAlignment(-1f,-.36f) else Alignment.CenterStart
-   IconButton({setLock(!locked)},Modifier.align(lockPosition).padding(start=12.dp).background(Color.Black.copy(.38f),RoundedCornerShape(30.dp))){
+   if(locked||controls||barsVisible.currentState)IconButton({setLock(!locked)},Modifier.align(lockPosition).padding(start=12.dp).background(Color.Black.copy(.38f),RoundedCornerShape(30.dp))){
     Icon(if(locked)BloomIcons.Lock else BloomIcons.Unlock,if(locked)"解锁" else "锁定")
    }
-   if(!locked){
+   if(!locked)AnimatedVisibility(visibleState=barsVisible,enter=fadeIn(tween(170)),exit=fadeOut(tween(180))){
+    Box(Modifier.fillMaxSize()){
     Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(.8f),Color.Transparent))).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
      IconButton(exit){Icon(BloomIcons.Back,"退出播放")}
      Text(c.title,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -262,8 +317,22 @@ import kotlin.math.*
       IconButton({a.requestedOrientation=if(a.resources.configuration.orientation==2)1 else 6}){Icon(BloomIcons.Rotate,"旋转")}
      }
     }
+    }
    }
   }
+  if(!locked&&panel.isEmpty())drag?.let{SeekPreview(c.id,it,len)}
+  if(!locked&&panel.isEmpty()&&drag==null&&swipe==null)recentShot?.let{note->
+   TextButton({
+    p.pause()
+    cropping=note
+    recentShot=null
+   },Modifier.align(Alignment.BottomCenter).padding(bottom=102.dp),
+    colors=ButtonDefaults.textButtonColors(containerColor=Color.Black.copy(.76f))){
+    Text("截图已保存",color=white)
+    Text("裁剪",Modifier.padding(start=14.dp),fontWeight=FontWeight.Bold)
+   }
+  }
+  cropping?.let{note->CropDialog(d,note){cropping=null}}
   swipe?.let{step->
    PlaybackHint(step.label+"  ·  "+stamp(step.target),Modifier.align(Alignment.BottomCenter).padding(bottom=90.dp))
   }
@@ -316,7 +385,7 @@ import kotlin.math.*
      Line("播放倍速",speed+"×"){panel="播放倍速"}
      Line("长按加速",hold+"×"){hold=next(hold,listOf("1.5","2.0","2.5","3.0","4.0"))}
      Line(if(landscape)"边缘单击快进后退" else "双击快进后退",skip+" 秒"){skip=next(skip,listOf("5","10","15","30","60"))}
-     Line("恢复回退",rewind+" 秒"){rewind=next(rewind,listOf("0","3","5","10"))}
+     Line("恢复回退",when(rewind){"智能"->"智能";"0"->"关闭";else->"$rewind 秒"}){rewind=next(rewind,listOf("智能","0","3","5","10"))}
      Line("画面比例",fit){fit=next(fit,listOf("适应","铺满","拉伸"))}
      Line("自动连播",auto){auto=flip(auto)}
      Line("独立倍速记忆",independent){independent=flip(independent)}

@@ -5,6 +5,41 @@ import org.junit.Assert.assertEquals
 import java.time.LocalDate
 
 class LogicTest{
+ @Test fun shotFoldersAndNamesSurviveEdits(){
+  val root=java.nio.file.Files.createTempDirectory("bloom-shots").toFile()
+  try{
+   val shot=Note(111,"a","第一讲.mp4")
+   val old=java.io.File(root,"111.png").apply{writeText("sample")}
+   val first=screenshotFile(root,shot)
+   check(!old.exists())
+   assertEquals("sample",first.readText())
+   val rename=shot.copy(title="二次函数")
+   assertEquals(first,screenshotFile(root,rename))
+   assertEquals(first.parentFile,screenshotFile(root,shot.copy(id=112)).parentFile)
+   check(first.parentFile!=screenshotFile(root,shot.copy(clip="b")).parentFile)
+   assertEquals("第一讲.mp4 · 二次函数",rename.exportHeading())
+   check(rename.exportPath().contains("二次函数"))
+   check(".." !in shot.copy(title="../x").exportPath())
+   assertEquals("截图 2",nextShotTitle(listOf(shot),"a"))
+   assertEquals("截图 1",nextShotTitle(listOf(shot),"b"))
+  }finally{root.deleteRecursively()}
+ }
+ @Test fun cropUsesSourceCoordinatesEvenOnScaledPreviews(){
+  val box=CropArea().drag(.8f,.75f,-.6f,-.5f,.04f,.06f)
+  assertEquals(listOf(200,150,600,300),box.pixels(1000,600).toList())
+  assertEquals(listOf(50,38,150,75),box.pixels(250,150).toList())
+  assertEquals(listOf(0,0,1000,600),CropArea().pixels(1000,600).toList())
+ }
+ @Test fun croppedRegionCanMoveAndResizeWithoutLeavingImage(){
+  val box=CropArea(.2f,.2f,.8f,.8f)
+  val moved=box.drag(.5f,.5f,2f,-2f,.05f,.05f)
+  assertEquals(listOf(40,0,60,60),moved.pixels(100,100).toList())
+  val corner=box.drag(.2f,.2f,-2f,-2f,.05f,.05f)
+  assertEquals(listOf(0,0,80,80),corner.pixels(100,100).toList())
+  val edge=box.drag(.8f,.5f,-2f,0f,.05f,.05f)
+  assertEquals(listOf(20,20,5,60),edge.pixels(100,100).toList())
+  assertEquals(listOf(0,0,1,1),edge.pixels(1,1).toList())
+ }
  @Test fun horizontalSwipeScalesWithDistanceAndConfiguredStep(){
   assertEquals(10,swipeSeconds(250f,0f,1000,32f,10))
   assertEquals(-10,swipeSeconds(-500f,25f,2000,64f,10))
@@ -66,8 +101,31 @@ class LogicTest{
  @Test fun resumeUnfinishedClips(){
   val clip=Clip("1","第一课",duration=60000L,pos=12000L)
   assertEquals(12000L,clip.startPosition())
-  assertEquals(0L,clip.copy(done=true).startPosition())
+  assertEquals(12000L,clip.copy(done=true).startPosition())
   assertEquals(0L,Clip("2","第二课").startPosition())
+ }
+ @Test fun completionKeepsTheTailPlayable(){
+  val c=Clip("1","一")
+  check(!reachedCompletion(0,0))
+  check(!c.progress(56999,60000,false).done)
+  val tail=c.progress(57000,60000,false)
+  check(tail.done)
+  assertEquals(57000L,tail.startPosition())
+  check(tail.progress(5000,60000,false).done)
+  assertEquals(0L,tail.progress(59920,60000,true).startPosition())
+ }
+ @Test fun manualMarksAreScopedAndReversible(){
+  val a=Clip("1","A",60000,pos=58000,done=true)
+  val b=Clip("2","B",60000,pos=32000)
+  val list=listOf(a,b)
+  assertEquals(listOf(a,b.copy(done=true)),list.markWatched(setOf("2"),true))
+  assertEquals(listOf(a.copy(pos=0,done=false),b),list.markWatched(setOf("1","2"),false))
+ }
+ @Test fun smartAndFixedRewind(){
+  assertEquals(listOf(0L,2000L,2000L,5000L,5000L,10000L),
+   listOf(4999L,5000L,29999L,30000L,179999L,180000L).map{rewindMillis("智能",it)})
+  assertEquals(3000L,rewindMillis("3",100))
+  assertEquals(0L,rewindMillis("0",500000))
  }
  @Test fun dateIsSavedBeforeNavigation(){
   var stored=""

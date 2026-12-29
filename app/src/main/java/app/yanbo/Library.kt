@@ -28,7 +28,8 @@ class SavedOption(initial:String,private val write:(String)->Unit){
  }
 }
 
-data class Note(val id:Long,val clip:String,val title:String,val body:String="")
+data class Note(val id:Long,val clip:String,val title:String,val body:String="",val crop:CropArea=CropArea(),
+ val course:String="",val lesson:String=title)
 class Library(app:Application):AndroidViewModel(app){
  val prefs=app.getSharedPreferences("library",0)
  val updates=AppUpdates(app,prefs,viewModelScope)
@@ -37,8 +38,20 @@ class Library(app:Application):AndroidViewModel(app){
   SavedOption(prefs.getString(key,default)?:default){prefs.edit().putString(key,it).apply()}
  }
  var targetDate by setting("目标日期","")
- var themeName by setting("主题颜色",themePalettes.first().name)
- val palette get()=paletteFor(themeName)
+ private val journalKey="手账主题"
+ internal var journal by mutableStateOf(initialJournal(prefs.getString(journalKey,null)){style->
+  prefs.edit().putString(journalKey,style.name).apply()
+ })
+  private set
+ val palette get()=journal.palette
+ internal var effectOverride by setting("手账特效","")
+ internal val homeEffect get()=journal.effectFor(effectOverride)
+ internal fun selectJournal(style:Journal){
+  if(style==journal)return
+  effectOverride=""
+  prefs.edit().putString(journalKey,style.name).apply()
+  journal=style
+ }
  var saying by mutableStateOf(sayings.first())
   private set
  fun refreshSaying(){
@@ -47,11 +60,16 @@ class Library(app:Application):AndroidViewModel(app){
  }
  val resolver=app.contentResolver
  val dir=app.filesDir
- fun image(n:Note)=File(dir,"${n.id}.png")
+ fun image(n:Note)=screenshotFile(dir,n)
  fun array(key:String)=JSONArray(prefs.getString(key,"[]")).let{a->List(a.length()){a.getJSONArray(it)}}
  var groups by mutableStateOf(array("groups").map{it.getString(0)})
  var clips by mutableStateOf(array("clips").map{Clip(it.getString(0),it.getString(1),it.getLong(2),it.getString(3),it.getLong(4),it.getBoolean(5))})
- var notes by mutableStateOf(array("notes").map{Note(it.getLong(0),it.getString(1),it.getString(2),it.getString(3))})
+ var notes by mutableStateOf(array("notes").map{row->
+  val crop=row.optJSONArray(4)?.let{v->runCatching{
+   CropArea(v.getDouble(0).toFloat(),v.getDouble(1).toFloat(),v.getDouble(2).toFloat(),v.getDouble(3).toFloat())
+  }.getOrNull()}?:CropArea()
+  Note(row.getLong(0),row.getString(1),row.getString(2),row.getString(3),crop,row.optString(5,""),row.optString(6,row.getString(2)))
+ })
  var last by mutableStateOf(prefs.getString("last",""))
  var busy by mutableStateOf(false)
  var today by mutableStateOf(LocalDate.now())
@@ -59,6 +77,8 @@ class Library(app:Application):AndroidViewModel(app){
  var total by mutableLongStateOf(prefs.getLong("total",0))
  var notice by mutableStateOf("")
  init {
+  val existing=notes.filter{it.body.isEmpty()}
+  viewModelScope.launch(Dispatchers.IO){existing.forEach{image(it)}}
   // A service can finish while the activity is gone. Drain once per batch or on the next launch.
   viewModelScope.launch {
    VideoDownloadService.state.map { it?.running == true }.distinctUntilChanged().collect { active ->
@@ -89,13 +109,23 @@ class Library(app:Application):AndroidViewModel(app){
    .putString("last",last).apply()
  }
  fun saveNotes(){
-  prefs.edit().putString("notes",JSONArray(notes.map{listOf(it.id,it.clip,it.title,it.body)}).toString()).apply()
+  prefs.edit().putString("notes",JSONArray(notes.map{n->
+   listOf(n.id,n.clip,n.title,n.body,with(n.crop){listOf(left,top,right,bottom)},n.course,n.lesson)
+  }).toString()).apply()
  }
  fun update(c:Clip){clips=clips.map{if(it.id==c.id)c else it};last=c.id;save()}
+ fun mark(ids:Set<String>,watched:Boolean){
+  clips=clips.markWatched(ids,watched)
+  save()
+ }
  fun move(ids:Set<String>,g:String){clips=changeGroup(clips,ids,g);save()}
  fun deleted(ids:Set<String>){
   if(ids.isEmpty())return
-  clips=removeDeleted(clips,ids)
+  val remaining=removeDeleted(clips,ids)
+  val deleted=(clips-remaining.toSet()).associateBy{it.id}
+  val updated=notes.map{n->deleted[n.clip]?.let{n.copy(course=it.group)}?:n}
+  if(updated!=notes){notes=updated;saveNotes()}
+  clips=remaining
   if(clips.none{it.id==last})last=""
   save()
  }
@@ -110,7 +140,21 @@ class Library(app:Application):AndroidViewModel(app){
   clips=unassignGroup(clips,name)
   save()
  }
- fun add(n:Note){notes=listOf(n)+notes.filterNot{it.id==n.id};saveNotes();notice="已保存到笔记"}
+ fun add(n:Note,notify:Boolean=true){
+  notes=listOf(n)+notes.filterNot{it.id==n.id}
+  saveNotes()
+  if(notify)notice="已保存到笔记"
+ }
+ fun crop(note:Note,area:CropArea){
+  notes=notes.map{if(it.id==note.id)it.copy(crop=area) else it}
+  saveNotes()
+  notice=if(area==CropArea())"已恢复原图" else "已保存裁剪"
+ }
+ fun renameShot(note:Note,name:String){
+  if(name.isBlank()||note.body.isNotEmpty())return
+  notes=notes.map{if(it.id==note.id)it.copy(title=name.trim()) else it}
+  saveNotes()
+ }
  suspend fun scanVideos():List<ScanItem> = withContext(Dispatchers.IO){
   val base=MediaStore.Video.Media.EXTERNAL_CONTENT_URI
   val columns=arrayOf("_id","_display_name","duration","bucket_display_name")

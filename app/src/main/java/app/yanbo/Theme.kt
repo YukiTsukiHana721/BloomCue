@@ -26,14 +26,3 @@ data class ThemePalette(
    outlineVariant=lerp(tint,Color.Gray,.12f),outline=lerp(Color.Gray,ink,.28f))
  }
 }
-
-val themePalettes=listOf(
- ThemePalette("樱花粉",Color(0xff984060),Color(0xffffb4ca),Color(0xffffe5ee),Color(0xfff4edf8)),
- ThemePalette("晴空蓝",Color(0xff235f9b),Color(0xff96ceff),Color(0xffdeedff),Color(0xffe6f5fa)),
- ThemePalette("薄荷绿",Color(0xff196b53),Color(0xff92e4c2),Color(0xffd8f5e8),Color(0xffeaf6e3)),
- ThemePalette("薰衣草紫",Color(0xff6b49a3),Color(0xffd4b7ff),Color(0xffede4ff),Color(0xffefedff)),
- ThemePalette("蜜桃橙",Color(0xff9a4d1a),Color(0xffffba87),Color(0xffffe7d6),Color(0xfffff1da)),
- ThemePalette("石墨灰",Color(0xff455260),Color(0xffd1dbe6),Color(0xffe5eaf0),Color(0xffeef0f2))
-)
-
-fun paletteFor(name:String)=themePalettes.firstOrNull{it.name==name}?:themePalettes.first()

@@ -90,13 +90,25 @@ import kotlinx.coroutines.*
       Text(name,Modifier.padding(top=5.dp),fontSize=12.sp,color=color,textAlign=TextAlign.Center)
      }
     }
-    action(BloomIcons.RemoveFolder,"从文件夹移除","remove",grouped.isNotEmpty())
-    action(BloomIcons.MoveFolder,"转移到其他分类","move")
+    action(BloomIcons.Check,"观看标记","mark")
+    action(BloomIcons.RemoveFolder,"移出文件夹","remove",grouped.isNotEmpty())
+    action(BloomIcons.MoveFolder,"转移分类","move")
     action(BloomIcons.Delete,"本地删除","delete")
    }
   }
  }
  when(dialog){
+  "mark"->PopupBox("观看标记 · ${ids.size} 项",{dialog=""}){
+   fun mark(watched:Boolean){
+    d.mark(ids,watched)
+    d.notice=if(watched)"已标为看完" else "已标为未看完"
+    cancel()
+   }
+   Line("标为已看完","",BloomIcons.Check){mark(true)}
+   Line("标为未看完","",BloomIcons.Play){mark(false)}
+   if(selection.any{reachedCompletion(it.pos,it.duration)})
+    Text("标为未看完后，已播放到 95% 的视频将从头播放。",style=MaterialTheme.typography.bodySmall)
+  }
   "move"->PopupBox("转移到其他分类",{dialog=""}){
    Line("新建分类","",BloomIcons.Add){dialog="create"}
    d.groups.filterNot{g->selection.all{it.group==g}}.forEach{g->Line(g,"",BloomIcons.Next){moveTo(g)}}

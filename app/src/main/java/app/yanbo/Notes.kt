@@ -3,6 +3,7 @@ package app.yanbo
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,6 +14,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import androidx.activity.compose.*
@@ -26,10 +29,14 @@ import java.io.OutputStream
 import java.util.zip.*
 import androidx.compose.ui.window.DialogProperties
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable fun Notes(d:Library){
  val exportName=LocalContext.current.getString(R.string.app_name)+" 笔记"
  var selected by remember{mutableStateOf(emptySet<Long>())}
  var current by remember{mutableStateOf<Note?>(null)}
+ var cropping by remember{mutableStateOf<Note?>(null)}
+ var renaming by remember{mutableStateOf<Note?>(null)}
+ var courseVideo by remember{mutableStateOf<String?>(null)}
  var filter by remember{mutableStateOf("全部")}
  var confirm by remember{mutableStateOf(false)}
  var export by remember{mutableStateOf(listOf<Note>())}
@@ -45,11 +52,29 @@ import androidx.compose.ui.window.DialogProperties
  }
  val pdf=rememberLauncherForActivityResult(CreateDocument("application/pdf")){save(it,true)}
  val md=rememberLauncherForActivityResult(CreateDocument("application/zip")){save(it,false)}
+ val clips=remember(d.clips){d.clips.associateBy{it.id}}
+ val screenshots=remember(d.notes,clips){
+  d.notes.filter{it.body.isEmpty()}.groupBy{(clips[it.clip]?.group?:it.course).ifEmpty{"未分类"}}
+   .mapValues{(_,notes)->notes.groupBy{it.clip}.values.sortedBy{natural(clips[it.first().clip]?.title?:it.first().lesson)}}
+ }
+ fun openVideo(id:String?){courseVideo=id;selected=emptySet()}
+ BackHandler(courseVideo!=null){openVideo(null)}
  Heading("笔记")
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-  listOf("全部","AI 笔记","截图").forEach{v->FilterChip(filter==v,{filter=v;selected=emptySet()},{Text(v)})}
+  listOf("全部","AI 笔记","截图").forEach{v->FilterChip(filter==v,{filter=v;openVideo(null)},{Text(v)})}
  }
- val list=d.notes.filter{filter=="全部"||(filter=="截图")==it.body.isEmpty()}
+ val overview=filter=="截图"&&courseVideo==null
+ val list=when(filter){
+  "截图"->d.notes.filter{it.body.isEmpty()&&(overview||it.clip==courseVideo)}
+  "AI 笔记"->d.notes.filter{it.body.isNotEmpty()}
+  else->d.notes
+ }
+ if(courseVideo!=null){
+  Row(verticalAlignment=Alignment.CenterVertically){
+   IconButton({openVideo(null)}){Icon(BloomIcons.Back,"返回课程")}
+   Text(clips[courseVideo]?.title?:list.firstOrNull()?.lesson.orEmpty(),maxLines=1,overflow=TextOverflow.Ellipsis)
+  }
+ }
  if(list.isEmpty())Text("播放时点相机截图，或保存 AI 回答。",Modifier.padding(vertical=24.dp))
  if(list.isNotEmpty())Row{
   TextButton({selected=if(selected.size==list.size)emptySet() else list.map{it.id}.toSet()}){Text(if(selected.size==list.size)"取消" else "全选")}
@@ -59,11 +84,33 @@ import androidx.compose.ui.window.DialogProperties
    IconButton({confirm=true}){Icon(BloomIcons.Delete,"删除")}
   }
  }
- LazyColumn{items(list,key={it.id}){n->
-  Row(Modifier.fillMaxWidth().clickable{current=n}.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+ if(overview)LazyColumn{
+  screenshots.forEach{(course,lessons)->
+   item{Text(course,Modifier.padding(vertical=10.dp),fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)}
+   items(lessons,key={it.first().clip}){shots->
+    val recent=shots.first()
+    val ids=shots.map{it.id}.toSet()
+    Row(Modifier.fillMaxWidth().padding(vertical=4.dp).clip(RoundedCornerShape(16.dp))
+     .background(MaterialTheme.colorScheme.surface).clickable{openVideo(recent.clip)}
+     .padding(start=12.dp,end=4.dp,top=10.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically){
+     Box(Modifier.size(46.dp).background(MaterialTheme.colorScheme.primaryContainer,RoundedCornerShape(13.dp)),contentAlignment=Alignment.Center){
+      Icon(BloomIcons.Folder,"截图文件夹",tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(26.dp))
+     }
+     Column(Modifier.weight(1f).padding(start=12.dp)){
+      Text(clips[recent.clip]?.title?:recent.lesson,maxLines=2,overflow=TextOverflow.Ellipsis)
+      Text("${shots.size} 张截图",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+     }
+     Checkbox(selected.containsAll(ids),{selected=if(it)selected+ids else selected-ids})
+    }
+   }
+  }
+ }else LazyColumn{items(list,key={it.id}){n->
+  Row(Modifier.fillMaxWidth().combinedClickable(onClick={current=n},
+    onLongClickLabel="重命名截图",onLongClick=if(n.body.isEmpty()){{renaming=n}}else null)
+    .padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
    Column(Modifier.weight(1f)){
-    val clip=d.clips.find{it.id==n.clip}
-    Text(clip?.group?.ifEmpty{"未分类"}.orEmpty()+"  /  "+n.title,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Medium)
+    val label=if(courseVideo!=null)n.title else (clips[n.clip]?.group?:n.course).ifEmpty{"未分类"}+"  /  "+n.exportHeading()
+    Text(label,maxLines=2,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Medium)
     if(n.body=="")Photo(d,n,Modifier.fillMaxWidth().height(130.dp),4) else Text(n.body,maxLines=3,overflow=TextOverflow.Ellipsis)
    }
    Checkbox(n.id in selected,{selected=if(it)selected+n.id else selected-n.id})
@@ -71,7 +118,15 @@ import androidx.compose.ui.window.DialogProperties
  }}
  current?.let{n->
   if(n.body=="")Dialog({current=null},properties=DialogProperties(usePlatformDefaultWidth=false)){
-   Photo(d,n,Modifier.fillMaxSize().clickable{current=null},1)
+   Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).safeDrawingPadding()){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+     IconButton({current=null}){Icon(BloomIcons.Close,"关闭",tint=androidx.compose.ui.graphics.Color.White)}
+     Text(n.title,Modifier.weight(1f),color=androidx.compose.ui.graphics.Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
+     TextButton({current=null;renaming=n}){Text("重命名",color=androidx.compose.ui.graphics.Color.White)}
+     TextButton({current=null;cropping=n}){Text("裁剪",color=androidx.compose.ui.graphics.Color.White)}
+    }
+    Photo(d,n,Modifier.weight(1f).fillMaxWidth().clickable{current=null},1)
+   }
   }else PopupBox("编辑笔记",{current=null}){
    var title by remember{mutableStateOf(n.title)}
    var body by remember{mutableStateOf(n.body)}
@@ -80,22 +135,40 @@ import androidx.compose.ui.window.DialogProperties
    Button({d.add(n.copy(title=title,body=body));current=null},enabled=body.isNotBlank()){Text("保存")}
   }
  }
+ cropping?.let{n->CropDialog(d,n){cropping=null}}
+ renaming?.let{n->
+  var name by remember(n){mutableStateOf(TextFieldValue(n.title,TextRange(0,n.title.length)))}
+  val trimmed=name.text.trim()
+  val duplicate=d.notes.any{it.clip==n.clip&&it.id!=n.id&&it.body.isEmpty()&&it.title==trimmed}
+  AlertDialog(onDismissRequest={renaming=null},title={Text("重命名截图")},
+   text={OutlinedTextField(value=name,onValueChange={if(it.text.length<=80)name=it},singleLine=true,
+    label={Text("截图名称")},isError=duplicate,supportingText={if(duplicate)Text("本节课已有同名截图")})},
+   dismissButton={TextButton({renaming=null}){Text("取消")}},
+   confirmButton={Button({d.renameShot(n,trimmed);renaming=null},enabled=trimmed.isNotEmpty()&&!duplicate){Text("保存")}})
+ }
  if(confirm)PopupBox("删除所选 ${selected.size} 条笔记？",{confirm=false}){
   Button({d.notes.filter{it.id in selected&&it.body==""}.forEach{d.image(it).delete()};d.notes=d.notes.filterNot{it.id in selected};d.saveNotes();selected=emptySet();confirm=false}){Text("确认删除")}
  }
 }
 @Composable fun Photo(d:Library,n:Note,m:Modifier,sample:Int){
- val bmp by produceState<Bitmap?>(null,n){value=withContext(Dispatchers.IO){BitmapFactory.decodeFile(d.image(n).path,BitmapFactory.Options().apply{inSampleSize=sample})}}
+ val bmp by produceState<Bitmap?>(null,n,sample){value=withContext(Dispatchers.IO){d.screenshot(n,sample)}}
  bmp?.let{Image(it.asImageBitmap(),n.title,m,contentScale=ContentScale.Fit)}
 }
 fun markdown(d:Library,notes:List<Note>,out:OutputStream){
  ZipOutputStream(out).use{z->
   val text=StringBuilder()
-  notes.forEachIndexed{i,n->
-   text.append("## ${n.title}\n\n")
+  notes.forEach{n->
+   text.append("## ${n.exportHeading()}\n\n")
    if(n.body.isEmpty()){
-    z.putNextEntry(ZipEntry("images/$i.png"));d.image(n).inputStream().use{it.copyTo(z)};z.closeEntry()
-    text.append("![截图](images/$i.png)\n\n")
+    val path=n.exportPath()
+    z.putNextEntry(ZipEntry(path))
+    if(n.crop==CropArea())d.image(n).inputStream().use{it.copyTo(z)}
+    else{
+     val b=requireNotNull(d.screenshot(n))
+     try{check(b.compress(Bitmap.CompressFormat.PNG,100,z))}finally{b.recycle()}
+    }
+    z.closeEntry()
+    text.append("![截图]($path)\n\n")
    }else text.append(n.body+"\n\n")
   }
   z.putNextEntry(ZipEntry("notes.md"));z.write(text.toString().toByteArray());z.closeEntry()
@@ -106,7 +179,7 @@ fun asPdf(d:Library,notes:List<Note>,out:OutputStream){
   var page=0
   val paint=TextPaint(1).apply{textSize=14f}
   notes.forEach{n->
-   val text=n.title+"\n\n"+n.body
+   val text=n.exportHeading()+"\n\n"+n.body
    val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,530).setLineSpacing(4f,1f).build()
    var line=0
    while(line<layout.lineCount){
@@ -116,9 +189,10 @@ fun asPdf(d:Library,notes:List<Note>,out:OutputStream){
     while(line<layout.lineCount&&layout.getLineBottom(line)-y<770)line++
     cv.save();cv.translate(32f,32f);cv.clipRect(0,0,530,layout.getLineTop(line)-y);cv.translate(0f,-y.toFloat());layout.draw(cv);cv.restore()
     if(n.body.isEmpty()){
-     val b=BitmapFactory.decodeFile(d.image(n).path)
-     val r=minOf(530f/b.width,700f/b.height)
-     cv.drawBitmap(b,null,RectF(32f,100f,32+b.width*r,100+b.height*r),null)
+     val b=requireNotNull(d.screenshot(n))
+     val top=32f+layout.height
+     val r=minOf(530f/b.width,(810f-top)/b.height)
+     cv.drawBitmap(b,null,RectF(32f,top,32+b.width*r,top+b.height*r),null)
      b.recycle()
     }
     pdf.finishPage(pg)

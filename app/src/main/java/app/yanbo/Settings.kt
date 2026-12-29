@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,7 +28,6 @@ import java.time.LocalDate
  val context=LocalContext.current
  var show by option(d,"倒计时","开")
  var quote by option(d,"每日一谚","开")
- var effect by option(d,"首页特效",effects.keys.first())
  var dialog by remember{mutableStateOf("")}
  @Composable fun section(name:String,content:@Composable ColumnScope.()->Unit){
   Text(name,Modifier.padding(vertical=10.dp),fontSize=13.sp,color=MaterialTheme.colorScheme.primary)
@@ -47,14 +47,10 @@ import java.time.LocalDate
    Line("学习统计","查看",BloomIcons.Next){dialog="学习统计"}
   }
   section("外观"){
-   Line("显示模式",mode){change(next(mode,listOf("跟随系统","深色","浅色")))}
-   Row(Modifier.fillMaxWidth().clickable{dialog="主题颜色"}.padding(vertical=13.dp),
-    verticalAlignment=Alignment.CenterVertically){
-    Text("主题颜色",Modifier.weight(1f))
-    Box(Modifier.size(16.dp).background(d.palette.accent,CircleShape))
-    Text(d.palette.name,Modifier.padding(start=8.dp),color=MaterialTheme.colorScheme.primary)
-   }
-   Line("首页特效",effects[effect]?:effects.values.first()){dialog="首页特效"}
+   Line("更换主题",d.journal.title,BloomIcons.Next){dialog="更换主题"}
+   if(d.journal!=Journal.Moon)Line("显示模式",mode){change(next(mode,listOf("跟随系统","深色","浅色")))}
+   else Line("显示模式","霜月彼岸 · 深色"){dialog="更换主题"}
+   Line("首页特效",effects.getValue(d.homeEffect)){dialog="首页特效"}
   }
   section("AI 伴学"){Line("API 配置",if(enabled(d))"已启用" else "未启用"){dialog="API 配置"}}
   Text("播放设置位于播放器右上角的 ⋮ 菜单",Modifier.padding(vertical=14.dp),fontSize=13.sp)
@@ -70,25 +66,58 @@ import java.time.LocalDate
  }
  val close={dialog=""}
  when(dialog){
-  "主题颜色"->PopupBox(dialog,close){
-   themePalettes.forEach{palette->
-    val selected=d.palette==palette
-    Row(Modifier.fillMaxWidth().selectable(selected,role=Role.RadioButton){
-     d.themeName=palette.name
-     close()
-    }.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-     Box(Modifier.size(24.dp).background(palette.accent,CircleShape))
-     Text(palette.name,Modifier.weight(1f).padding(start=14.dp))
-     if(selected)Icon(BloomIcons.Check,null,tint=MaterialTheme.colorScheme.primary)
+  "更换主题"->JournalPicker(d.journal,close){style->
+   d.selectJournal(style)
+   close()
+  }
+  "首页特效"->PopupBox(dialog,close){
+   Line("恢复主题默认",effects.getValue(d.journal.effectFor(""))){d.effectOverride="";close()}
+   HorizontalDivider()
+   effects.forEach{(key,name)->Line(name,"",if(key==d.homeEffect)BloomIcons.Check else null){d.effectOverride=key;close()}}
+  }
+  "学习统计"->StudyStatsDialog(d,close)
+  "API 配置"->ApiSettings(d,close)
+
+ }
+}
+@Composable private fun JournalPicker(current:Journal,close:()->Unit,choose:(Journal)->Unit){
+ val colors=MaterialTheme.colorScheme
+ Dialog(onDismissRequest=close,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
+  Surface(Modifier.fillMaxSize()){
+   Column(Modifier.safeDrawingPadding().widthIn(max=560.dp).padding(horizontal=20.dp)){
+    Row(verticalAlignment=Alignment.CenterVertically){
+     IconButton(close){Icon(BloomIcons.Back,"返回")}
+     Text("更换主题",fontWeight=FontWeight.Bold,fontSize=19.sp)
+    }
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).selectableGroup()){
+     for(style in Journal.entries){
+      val active=style==current
+      Row(Modifier.fillMaxWidth().selectable(active,role=Role.RadioButton){choose(style)}
+       .heightIn(min=84.dp).padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+       val shape=RoundedCornerShape(7.dp)
+       Box(Modifier.size(94.dp,58.dp).clip(shape).background(style.paper)
+        .border(.7.dp,colors.outlineVariant,shape),contentAlignment=Alignment.Center){
+        Botanical(style,Modifier.width(if(style==Journal.Cherry)65.dp else 77.dp).aspectRatio(112f/65))
+       }
+       Column(Modifier.weight(1f).padding(horizontal=14.dp)){
+        Text(style.title,fontSize=16.sp,fontWeight=FontWeight.SemiBold,
+         color=if(active)colors.primary else colors.onSurface)
+        Text(style.flower+"  ·  "+effects.getValue(style.effectFor("")),fontSize=11.sp,color=colors.onSurfaceVariant)
+        Row(Modifier.padding(top=5.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+         for(c in listOf(style.accent,style.tape,style.card,style.other)){
+          Box(Modifier.size(16.dp,7.dp).background(c,RoundedCornerShape(2.dp)).border(.4.dp,Color.Gray.copy(.3f)))
+         }
+        }
+       }
+       if(active)Box(Modifier.size(22.dp).background(colors.primary,CircleShape),contentAlignment=Alignment.Center){
+        Icon(BloomIcons.Check,null,Modifier.size(16.dp),tint=colors.onPrimary)
+       }else Box(Modifier.size(20.dp).border(1.dp,colors.outline,CircleShape))
+      }
+      if(style!=Journal.entries.last())HorizontalDivider(color=colors.outlineVariant.copy(.65f))
+     }
     }
    }
   }
-  "首页特效"->PopupBox(dialog,close){
-   effects.forEach{(key,name)->Line(name,"",if(key==effect)BloomIcons.Check else null){effect=key;close()}}
-  }
-  "学习统计"->PopupBox(dialog,close){Text("今日  "+study(d.seconds));Text("累计  "+study(d.total))}
-  "API 配置"->ApiSettings(d,close)
-
  }
 }
 fun flip(s:String)=if(s=="开")"关" else "开"

@@ -9,6 +9,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -61,8 +64,10 @@ class MainActivity:ComponentActivity(){
   setContent{
    val d=db
    var mode by option(d,"外观","浅色")
-   val dark=mode=="深色"||mode=="跟随系统"&&isSystemInDarkTheme()
-   val colors=remember(d.palette,dark){d.palette.scheme(dark)}
+   val journal=d.journal
+   val dark=journal==Journal.Moon||mode=="深色"||mode=="跟随系统"&&isSystemInDarkTheme()
+   val colors=remember(journal,dark){journal.scheme(dark)}
+   CompositionLocalProvider(LocalJournal provides journal){
    MaterialTheme(colorScheme=colors){
     var playing by remember{mutableStateOf("")}
     var tab by remember{mutableIntStateOf(0)}
@@ -81,6 +86,11 @@ class MainActivity:ComponentActivity(){
     val back={selected=emptySet<String>();page=null;all=false}
     BackHandler(playing==""&&(page!=null||tab!=0||all)){if(selected.isNotEmpty())selected=emptySet() else if(page!=null||all)back() else tab=0}
     val clip=d.clips.find{it.id==playing}
+    LaunchedEffect(dark,clip!=null){
+     val bars=androidx.core.view.WindowCompat.getInsetsController(window,window.decorView)
+     bars.isAppearanceLightStatusBars=!dark&&clip==null
+     bars.isAppearanceLightNavigationBars=!dark&&clip==null
+    }
     val pg=page
     if(clip==null){
      val onHome=tab==0&&pg==null&&!scanning
@@ -101,16 +111,27 @@ class MainActivity:ComponentActivity(){
      key(playing){Player(d,clip,foreground,playerLock,open){playing=""}}
     }else if(scanning){
      VideoScanner(d,{scanning=false}){g->scanning=false;page=g}
-    }else Scaffold(bottomBar={
+    }else Scaffold(containerColor=colors.background,contentColor=colors.onBackground,bottomBar={
      if(pg!=null&&selection.isNotEmpty()){
       SelectionActions(d,selection,selection.size==list.size,
        selectAll={selected=list.map{it.id}.toSet()},cancel={selected=emptySet()})
-     }else NavigationBar(tonalElevation=0.dp,containerColor=colors.surface,windowInsets=WindowInsets.navigationBars){
-      tabs.forEachIndexed{i,t->NavigationBarItem(tab==i,{tab=i;back()},{Icon(icons[i],null,Modifier.size(26.dp))},label={TabLabel(t)},colors=NavigationBarItemDefaults.colors(indicatorColor=colors.primaryContainer))}
+     }else NavigationBar(tonalElevation=0.dp,containerColor=colors.background,windowInsets=WindowInsets.navigationBars){
+      val navColors=NavigationBarItemDefaults.colors(indicatorColor=Color.Transparent,selectedIconColor=colors.primary,selectedTextColor=colors.primary)
+      tabs.forEachIndexed{i,t->NavigationBarItem(tab==i,{tab=i;back()},{Icon(icons[i],null,Modifier.size(23.dp))},label={TabLabel(t)},colors=navColors)}
      }
     }){pad->
+     val home=tab==0&&pg==null&&!all
+     // The paper extends underneath the system icons. Keep controls inside the safe area.
+     val top=pad.calculateTopPadding()
+     Box(Modifier.fillMaxSize().padding(bottom=pad.calculateBottomPadding())){
+      if(home)PaperTexture(journal,top,Modifier.matchParentSize().clipToBounds()
+       .alpha(if(dark&&journal!=Journal.Moon).28f else 1f))
+      else Box(Modifier.fillMaxWidth().height(top+162.dp).background(Brush.verticalGradient(
+       listOf(journal.tape.copy(if(dark).12f else .22f),Color.Transparent))))
+      HorizontalDivider(Modifier.align(Alignment.BottomCenter),color=colors.onSurfaceVariant.copy(.16f))
+     }
      Box(Modifier.fillMaxSize().padding(pad)){
-     if(tab==0&&pg==null&&!all&&foreground)HomeWeather(d,dark)
+     if(home&&foreground)HomeWeather(d,dark)
      Column(Modifier.fillMaxSize().padding(horizontal=20.dp)){
       Spacer(Modifier.height(8.dp))
       if(pg!=null){
@@ -190,6 +211,7 @@ class MainActivity:ComponentActivity(){
      }
     }
    }
+   }
   }
  }
 }
@@ -211,7 +233,13 @@ class MainActivity:ComponentActivity(){
 }
 
 @Composable fun option(d:Library,k:String,def:String)=remember(d,k){d.setting(k,def)}
-@Composable fun Heading(s:String){Text(s,Modifier.padding(vertical=12.dp),fontSize=27.sp,fontWeight=FontWeight.Bold)}
+@Composable fun Heading(s:String){
+ val journal=LocalJournal.current
+ Row(Modifier.fillMaxWidth().heightIn(min=62.dp),verticalAlignment=Alignment.CenterVertically){
+  Text(s,Modifier.weight(1f),fontSize=25.sp,fontWeight=FontWeight.SemiBold,fontFamily=FontFamily.Serif)
+  Botanical(journal,Modifier.width(72.dp).aspectRatio(112f/65))
+ }
+}
 @Composable fun Line(s:String,v:String,icon:ImageVector?=null,click:()->Unit){
  Row(Modifier.fillMaxWidth().clickable(onClick=click).padding(vertical=13.dp),verticalAlignment=Alignment.CenterVertically){
   Text(s,Modifier.weight(1f))
@@ -229,14 +257,14 @@ class MainActivity:ComponentActivity(){
 fun Modifier.watchedShade(done:Boolean):Modifier=
  if(done)clip(RoundedCornerShape(16.dp)).background(Color(0x24888890)) else this
 
-@Composable fun Thumbnail(c:Clip,m:Modifier){
+@Composable fun Thumbnail(c:Clip,m:Modifier,framed:Boolean=false){
  val ctx=LocalContext.current
  val bmp by produceState<android.graphics.Bitmap?>(null,c.id){
   value=withContext(Dispatchers.IO){runCatching{MediaMetadataRetriever().run{
    try{setDataSource(ctx,Uri.parse(c.id));getScaledFrameAtTime(1000000,2,720,405)}finally{release()}
   }}.getOrNull()}
  }
- Box(m.clip(RoundedCornerShape(18.dp)).background(Color(0xff46333c)),contentAlignment=Alignment.Center){
+ Box(m.clip(if(framed)RectangleShape else RoundedCornerShape(18.dp)).background(Color(0xff46333c)),contentAlignment=Alignment.Center){
   bmp?.let{Image(it.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)}
   if(c.done)Box(Modifier.matchParentSize().background(Color(0x73535760)))
   Icon(BloomIcons.PlayCircle,"播放",Modifier.fillMaxHeight(.35f).aspectRatio(1f),tint=Color.White)
