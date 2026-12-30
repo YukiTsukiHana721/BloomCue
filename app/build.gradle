@@ -11,11 +11,16 @@ android {
   minSdk 26
   targetSdk 35
   testInstrumentationRunner 'app.yanbo.SmokeRunner'
-  versionCode 28
-  versionName "0.4.24"
+  versionCode 29
+  versionName "0.4.25"
  }
  buildTypes {
   release {
+   minifyEnabled true
+   shrinkResources true
+   proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+   // Ship one update APK for ARM phones. Debug retains both x86 emulator ABIs.
+   ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
    // Preserve compatibility with installations signed on the original development machine.
    if (project.hasProperty('useLocalSigningKey')) signingConfig signingConfigs.debug
   }
@@ -36,5 +41,6 @@ dependencies {
  ['arm64','arm','x86','x86_64'].each { abi ->
   runtimeOnly "org.libtorrent4j:libtorrent4j-android-${abi}:2.1.0-39"
  }
+ testImplementation 'org.json:json:20240303'
  testImplementation 'junit:junit:4.13.2'
 }

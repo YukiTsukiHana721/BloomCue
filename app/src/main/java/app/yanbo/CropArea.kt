@@ -7,6 +7,7 @@ import kotlin.math.roundToInt
 data class CropArea(val left:Float=0f,val top:Float=0f,val right:Float=1f,val bottom:Float=1f){
  init{require(left>=0&&top>=0&&right<=1&&bottom<=1&&left<right&&top<bottom)}
  fun pixels(width:Int,height:Int):IntArray{
+  require(width>0&&height>0){"无效的图片尺寸"}
   val x=(left*width).roundToInt().coerceIn(0,width-1)
   val y=(top*height).roundToInt().coerceIn(0,height-1)
   return intArrayOf(x,y,(right*width).roundToInt().coerceIn(x+1,width)-x,
@@ -15,6 +16,8 @@ data class CropArea(val left:Float=0f,val top:Float=0f,val right:Float=1f,val bo
 
  // Start a fresh rectangle, resize a nearby edge or move the entire selection.
  fun drag(x:Float,y:Float,dx:Float,dy:Float,hitX:Float,hitY:Float):CropArea{
+  if(!x.isFinite()||!y.isFinite()||!dx.isFinite()||!dy.isFinite()||
+   !hitX.isFinite()||!hitY.isFinite()||hitX<=0f||hitY<=0f)return this
   val hx=minOf(hitX,(right-left)*.35f)
   val hy=minOf(hitY,(bottom-top)*.35f)
   val near=x in left-hx..right+hx&&y in top-hy..bottom+hy

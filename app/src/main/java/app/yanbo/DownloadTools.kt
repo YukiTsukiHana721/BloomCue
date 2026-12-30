@@ -62,7 +62,7 @@ private fun DownloadStatus(task: Transfer, all: () -> Unit) {
             }
         }
         if (task.running) {
-            TextButton({ VideoDownloadService.cancel(context) }) { Text("取消") }
+            TextButton({ VideoDownloadService.cancel() }) { Text("取消") }
         } else {
             if (task.count > 0) TextButton({ VideoDownloadService.dismiss(); all() }) { Text("查看") }
             IconButton({ VideoDownloadService.dismiss() }) { Icon(BloomIcons.Close, "关闭", Modifier.size(18.dp)) }
@@ -109,8 +109,9 @@ private fun DownloadDialog(close: () -> Unit) {
                     Text("选择 .torrent 种子文件")
                 }
             } else {
-                val filename by produceState("种子文件", uri) {
-                    value = withContext(Dispatchers.IO) {
+                var filename by remember(uri) { mutableStateOf("种子文件") }
+                LaunchedEffect(uri) {
+                    filename = withContext(Dispatchers.IO) {
                         runCatching {
                             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                                 ?.use { if (it.moveToFirst()) it.getString(0) else null }

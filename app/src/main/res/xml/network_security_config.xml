@@ -1,0 +1,9 @@
+<network-security-config>
+    <!-- Legacy direct video URLs may use HTTP. AI requests also enforce HTTPS in code. -->
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+        <domain includeSubdomains="true">githubassets.com</domain>
+    </domain-config>
+</network-security-config>

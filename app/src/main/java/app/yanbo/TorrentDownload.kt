@@ -99,11 +99,11 @@ internal suspend fun downloadTorrent(
         while (true) {
             delay(500)
             val status = handle.checkedStatus()
-            val progress = handle.fileProgress()
+            val progress = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
             val done = parts.sumOf { progress.getOrNull(it.index) ?: 0L }
             if (done >= total && status.isFinished) break
-            if (done != last) idle = 0
-            if (++idle > 360) throw DownloadProblem("长时间没有下载进度，请确认有人做种")
+            idle = if (done == last && status.downloadPayloadRate() <= 0) idle + 1 else 0
+            if (idle > 360) throw DownloadProblem("长时间没有下载进度，请确认有人做种")
             last = done
             report(Transfer("BT 下载中 · ${status.numPeers()} 个连接", done, total))
         }

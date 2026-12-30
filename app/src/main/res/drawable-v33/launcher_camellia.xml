@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/paper_camellia"/>
+    <foreground android:drawable="@drawable/flower_camellia"/>
+    <monochrome android:drawable="@drawable/flower_camellia"/>
+</adaptive-icon>

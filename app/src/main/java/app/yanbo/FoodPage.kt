@@ -1,5 +1,6 @@
 package app.yanbo
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
@@ -14,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -28,37 +30,53 @@ import java.time.LocalTime
 
 private val meals=listOf("早餐","午餐","晚餐")
 
+private val pictures=object:android.util.LruCache<Dish,ImageBitmap>(6*1024*1024){
+ override fun sizeOf(key:Dish,value:ImageBitmap)=value.width*value.height*4
+}
+
+// WebP region decoders may round an odd origin down to the chroma grid. Decode
+// the enclosing even rectangle first, then restore the measured tile bounds.
+internal fun BitmapRegionDecoder.dishTile(dish:Dish):Bitmap{
+ val (l,t,r,b)=dish.region(width,height)
+ val box=Rect(l and -2,t and -2,minOf(width,(r+1) and -2),minOf(height,(b+1) and -2))
+ val decoded=checkNotNull(decodeRegion(box,BitmapFactory.Options()))
+ var tile:Bitmap?=null
+ try{
+  return Bitmap.createBitmap(decoded,l-box.left,t-box.top,r-l,b-t).also{tile=it}
+ }finally{if(tile!==decoded)decoded.recycle()}
+}
+
 @Suppress("DEPRECATION")
 @Composable private fun DishPicture(dish:Dish){
  val assets=LocalContext.current.assets
  // Each meal has two atlases. Decode just the current illustration off the UI thread.
- val bitmap by produceState<ImageBitmap?>(null,dish){
-  value=withContext(Dispatchers.IO){
-   assets.open("meals/${dish.sheet}.png").use{stream->
+ var picture by remember{mutableStateOf<Pair<Dish,ImageBitmap>?>(null)}
+ LaunchedEffect(dish){
+  val bitmap=pictures.get(dish)?:withContext(Dispatchers.IO){runCatching{
+   assets.open("meals/${dish.sheet}.webp").use{stream->
     val decoder=if(Build.VERSION.SDK_INT>=31)BitmapRegionDecoder.newInstance(stream)
      else BitmapRegionDecoder.newInstance(stream,false)
     requireNotNull(decoder)
-    try{
-     val area=dish.region(decoder.width,decoder.height)
-     decoder.decodeRegion(Rect(area[0],area[1],area[2],area[3]),BitmapFactory.Options()).asImageBitmap()
-    }finally{decoder.recycle()}
+    try{decoder.dishTile(dish).asImageBitmap()}finally{decoder.recycle()}
    }
-  }
+  }.getOrNull()?.also{pictures.put(dish,it)}}
+  picture=bitmap?.let{dish to it}
  }
  Box(Modifier.fillMaxWidth().heightIn(max=280.dp).aspectRatio(1.18f),contentAlignment=Alignment.Center){
-  bitmap?.let{
+  picture?.let{(shown,it)->
    val frame=Modifier.aspectRatio(it.width.toFloat()/it.height)
    // The edge of the fish plate interlocks with the skewer illustration.
-   val mask=if(dish.sheet==5&&dish.tile in 6..7)Modifier.clip(GenericShape{size,_->
-    val edge=if(dish.tile==6)0f else size.width
-    val offset=if(dish.tile==6)289 else 565
+   val mask=if(shown.sheet==5&&shown.tile in 6..7)Modifier.clip(GenericShape{size,_->
+    val edge=if(shown.tile==6)0f else size.width
+    val offset=if(shown.tile==6)289 else 565
     fun x(at:Int)=size.width*(at-offset)/it.width
     moveTo(edge,0f)
     lineTo(x(588),0f);lineTo(x(588),size.height*.345f)
     lineTo(x(566),size.height*.42f);lineTo(x(566),size.height)
     lineTo(edge,size.height);close()
    }) else Modifier
-   Image(it,dish.name,frame.then(mask),contentScale=ContentScale.Fit)
+   Image(it,shown.name,frame.then(mask),contentScale=ContentScale.Fit,
+    alpha=if(MaterialTheme.colorScheme.background.luminance()<.5f).82f else 1f)
   }
  }
 }
@@ -85,9 +103,9 @@ private val meals=listOf("早餐","午餐","晚餐")
    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(26.dp),color=colors.surface,
     border=BorderStroke(1.dp,colors.outlineVariant.copy(alpha=.45f))){
     Column(horizontalAlignment=Alignment.CenterHorizontally){
-     Box(Modifier.fillMaxWidth().background(Color.White).padding(horizontal=14.dp,vertical=10.dp),
+     Box(Modifier.fillMaxWidth().background(if(colors.background.luminance()<.5f)colors.surface else Color.White).padding(horizontal=14.dp,vertical=10.dp),
       contentAlignment=Alignment.Center){
-      key(dish){DishPicture(dish)}
+      DishPicture(dish)
      }
      Column(Modifier.fillMaxWidth().background(colors.primary.copy(alpha=.055f)).padding(vertical=18.dp),
       horizontalAlignment=Alignment.CenterHorizontally){

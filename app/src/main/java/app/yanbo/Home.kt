@@ -38,6 +38,11 @@ import androidx.compose.ui.platform.LocalDensity
 @Composable fun Home(d:Library,all:Boolean,toggle:()->Unit,group:(String)->Unit,open:(String)->Unit,files:()->Unit,settings:()->Unit){
  val colors=MaterialTheme.colorScheme
  val paper=LocalJournal.current
+ val counts=remember(d.clips){
+  d.clips.groupingBy{it.group}.fold(0 to 0){(total,done),clip->
+   total+1 to if(clip.done)done+1 else done
+  }
+ }
  val c=d.clips.find{it.id==d.last}?:d.clips.firstOrNull()
  val show by option(d,"倒计时","开")
  val quote by option(d,"每日一谚","开")
@@ -90,9 +95,8 @@ import androidx.compose.ui.platform.LocalDensity
    LazyVerticalGrid(GridCells.Fixed(2),if(d.groups.isEmpty())grid else grid.bottomShadow(edgeColor),
     contentPadding=PaddingValues(start=3.dp,end=3.dp,top=4.dp,bottom=23.dp),
     horizontalArrangement=Arrangement.spacedBy(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-    itemsIndexed(d.groups){i,g->
-     val list=d.clips.filter{it.group==g}
-     val n=list.count{it.done}
+    itemsIndexed(d.groups,key={_,g->g}){i,g->
+     val (total,n)=counts[g]?:(0 to 0)
      val card=when{
       !light&&paper!=Journal.Moon->colors.primary.copy(alpha=.11f)
       i%2==0->paper.card
@@ -114,8 +118,8 @@ import androidx.compose.ui.platform.LocalDensity
       else Icon(BloomIcons.Categories[i%BloomIcons.Categories.size],null,Modifier.size(30.dp),tint=tint)
       Column{
        Text(g,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-       Text("$n / ${list.size}",Modifier.padding(vertical=5.dp),fontSize=13.sp,color=tint)
-       LinearProgressIndicator({n.toFloat()/list.size.coerceAtLeast(1)},Modifier.fillMaxWidth().height(2.dp),color=tint,trackColor=tint.copy(.16f))
+       Text("$n / $total",Modifier.padding(vertical=5.dp),fontSize=13.sp,color=tint)
+       LinearProgressIndicator({n.toFloat()/total.coerceAtLeast(1)},Modifier.fillMaxWidth().height(2.dp),color=tint,trackColor=tint.copy(.16f))
       }
       }
      }

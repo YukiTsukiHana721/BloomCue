@@ -14,6 +14,8 @@ data class ThemePalette(
   val container=lerp(background,ink,.43f)
   darkColorScheme(primary=accent,onPrimary=background,secondary=accent,onSecondary=background,
    background=background,surface=lerp(background,accent,.055f),surfaceTint=accent,
+   onSurfaceVariant=lerp(Color(0xffd0cfd3),accent,.14f),
+   outline=lerp(Color(0xff99989e),accent,.14f),outlineVariant=lerp(Color(0xff47474e),accent,.10f),
    primaryContainer=container,onPrimaryContainer=Color.White,
    secondaryContainer=container,onSecondaryContainer=tint)
  }else{

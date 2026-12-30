@@ -28,11 +28,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 
+internal val reservedGroups=setOf("*","未分类","全部视频")
+
 @Composable fun NewGroupDialog(d:Library,close:()->Unit,created:(String)->Unit){
  var input by rememberSaveable{mutableStateOf("")}
  val name=input.trim()
  val error=when(name){
-  "*"->"请换一个名称"
+  in reservedGroups->"请换一个名称"
   in d.groups->"此分类已存在"
   else->null
  }
@@ -71,6 +73,8 @@ private const val PARTIAL_VIDEO="android.permission.READ_MEDIA_VISUAL_USER_SELEC
  var asked by rememberSaveable{mutableStateOf(false)}
  var refresh by remember{mutableIntStateOf(0)}
  val request=rememberLauncherForActivityResult(RequestMultiplePermissions()){refresh++}
+ var loaded by remember{mutableStateOf<Pair<Boolean,Int>?>(null)}
+ var lastScan by remember{mutableLongStateOf(0L)}
  var videos by remember{mutableStateOf(emptyList<ScanItem>())}
  var loading by remember{mutableStateOf(true)}
  var error by remember{mutableStateOf("")}
@@ -83,9 +87,10 @@ private const val PARTIAL_VIDEO="android.permission.READ_MEDIA_VISUAL_USER_SELEC
 
  LaunchedEffect(activity.foreground,refresh){
   if(!activity.foreground)return@LaunchedEffect
-  val full=activity.checkSelfPermission(videoPermission)==0
-  partial=!full&&Build.VERSION.SDK_INT>=34&&activity.checkSelfPermission(PARTIAL_VIDEO)==0
+  val full=activity.checkSelfPermission(videoPermission)==android.content.pm.PackageManager.PERMISSION_GRANTED
+  partial=!full&&Build.VERSION.SDK_INT>=34&&activity.checkSelfPermission(PARTIAL_VIDEO)==android.content.pm.PackageManager.PERMISSION_GRANTED
   if(!full&&!partial){
+   loaded=null
    if(!asked){
     asked=true
     request.launch(permissions)
@@ -97,17 +102,20 @@ private const val PARTIAL_VIDEO="android.permission.READ_MEDIA_VISUAL_USER_SELEC
    }
    return@LaunchedEffect
   }
+  val access=full to refresh
+  if(loaded==access&&android.os.SystemClock.elapsedRealtime()-lastScan<30000L)return@LaunchedEffect
   error=""
   loading=true
   try{
    videos=d.scanVideos()
+   loaded=access
+   lastScan=android.os.SystemClock.elapsedRealtime()
    selected=selected.intersect(videos.map{it.clip.id}.toSet())
   }catch(e:CancellationException){
    throw e
   }catch(e:Exception){
-   error="读取本机视频失败，请检查权限后重试。"
-   selected=emptySet()
-   videos=emptyList()
+   loaded=null
+   if(videos.isEmpty())error="读取本机视频失败，请检查权限后重试。" else d.notice="视频刷新失败"
   }finally{loading=false}
  }
  val library=remember(d.clips){d.clips.associateBy{videoKey(it.id)}}

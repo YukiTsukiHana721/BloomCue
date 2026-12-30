@@ -12,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.center
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -41,12 +43,16 @@ private fun Float.phase(from:Float,to:Float):Float{
   .background(colors.background)
   .clickable(interactionSource=null,indication=null,onClickLabel="跳过启动动画",onClick=finish),
   contentAlignment=Alignment.Center){
-  Canvas(Modifier.fillMaxSize()){
+  Canvas(Modifier.fillMaxSize().drawWithCache{
+   val origin=size.center-Offset(0f,28.dp.toPx())
+   val radius=min(size.width*.46f,185.dp.toPx())
+   val glow=Brush.radialGradient(listOf(colors.primaryContainer.copy(alpha=.8f),
+    colors.primaryContainer.copy(alpha=0f)),origin,radius.coerceAtLeast(1f))
+   onDrawBehind{drawCircle(glow,radius,origin)}
+  }){
    val t=time.value
    val origin=center-Offset(0f,28.dp.toPx())
    val radius=min(size.width*.46f,185.dp.toPx())
-   drawCircle(Brush.radialGradient(listOf(colors.primaryContainer.copy(alpha=.8f),
-    colors.primaryContainer.copy(alpha=0f)),origin,radius),radius,origin)
    repeat(12){i->
     val a=i*2.4f
     val progress=t.phase((i%4)*.04f,.56f+(i%3)*.07f)

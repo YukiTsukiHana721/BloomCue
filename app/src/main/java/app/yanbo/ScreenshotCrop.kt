@@ -25,14 +25,17 @@ internal fun Library.screenshot(n:Note,sample:Int=1):Bitmap?{
  val original=BitmapFactory.decodeFile(image(n).path,BitmapFactory.Options().apply{inSampleSize=sample})?:return null
  if(n.crop==CropArea())return original
  val (x,y,w,h)=n.crop.pixels(original.width,original.height)
- return Bitmap.createBitmap(original,x,y,w,h).also{if(it!==original)original.recycle()}
+ var result:Bitmap?=null
+ return try{Bitmap.createBitmap(original,x,y,w,h).also{result=it}}
+ finally{if(result!==original)original.recycle()}
 }
 
 @Composable internal fun CropDialog(d:Library,n:Note,close:()->Unit){
  val full=remember(n){n.copy(crop=CropArea())}
- val bitmap by produceState<Bitmap?>(null,full){
-  value=withContext(Dispatchers.IO){d.screenshot(full)}
-  if(value==null){d.notice="找不到原始截图";close()}
+ var bitmap by remember(full){mutableStateOf<Bitmap?>(null)}
+ LaunchedEffect(full){
+  bitmap=withContext(Dispatchers.IO){d.screenshot(full)}
+  if(bitmap==null){d.notice="找不到原始截图";close()}
  }
  var area by remember(n){mutableStateOf(n.crop)}
  Dialog(close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
@@ -62,6 +65,8 @@ internal fun Library.screenshot(n:Note,sample:Int=1):Bitmap?{
        var total=Offset.Zero
        var base=CropArea()
        detectDragGestures(onDragStart={start=it;total=Offset.Zero;base=area},onDragCancel={area=base}){event,delta->
+        if(size.width<=0||size.height<=0||!start.x.isFinite()||!start.y.isFinite()||
+         !delta.x.isFinite()||!delta.y.isFinite())return@detectDragGestures
         event.consume()
         total+=delta
         val w=size.width.toFloat()

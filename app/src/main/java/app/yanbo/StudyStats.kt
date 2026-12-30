@@ -30,7 +30,7 @@ private fun LocalDate.shortDate()="${monthValue}/${dayOfMonth}"
  var weeksAgo by remember(d.today){mutableIntStateOf(0)}
  val end=d.today.minusWeeks(weeksAgo.toLong())
  val days=remember(end,d.seconds){studyWeek(end){day->
-  if(day==d.today)d.seconds else d.prefs.getLong(day.toString(),0)
+  if(day==d.today)d.seconds else d.stats.seconds(day.toString())
  }}
  val sum=days.sumOf{it.seconds}
  val peak=days.maxOf{it.seconds}

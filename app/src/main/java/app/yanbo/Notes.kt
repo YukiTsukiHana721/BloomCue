@@ -39,19 +39,8 @@ import androidx.compose.ui.window.DialogProperties
  var courseVideo by remember{mutableStateOf<String?>(null)}
  var filter by remember{mutableStateOf("全部")}
  var confirm by remember{mutableStateOf(false)}
- var export by remember{mutableStateOf(listOf<Note>())}
- val scope=rememberCoroutineScope()
- fun save(uri:Uri?,pdf:Boolean){
-  if(uri==null)return
-  scope.launch{
-   val ok=withContext(Dispatchers.IO){runCatching{
-    requireNotNull(d.resolver.openOutputStream(uri)).use{out->if(pdf)asPdf(d,export,out) else markdown(d,export,out)}
-   }.isSuccess}
-   d.notice=if(ok)"导出成功" else "导出失败，请检查空间和权限"
-  }
- }
- val pdf=rememberLauncherForActivityResult(CreateDocument("application/pdf")){save(it,true)}
- val md=rememberLauncherForActivityResult(CreateDocument("application/zip")){save(it,false)}
+ val pdf=rememberLauncherForActivityResult(CreateDocument("application/pdf")){d.exportNotes(it,true)}
+ val md=rememberLauncherForActivityResult(CreateDocument("application/zip")){d.exportNotes(it,false)}
  val clips=remember(d.clips){d.clips.associateBy{it.id}}
  val screenshots=remember(d.notes,clips){
   d.notes.filter{it.body.isEmpty()}.groupBy{(clips[it.clip]?.group?:it.course).ifEmpty{"未分类"}}
@@ -79,8 +68,8 @@ import androidx.compose.ui.window.DialogProperties
  if(list.isNotEmpty())Row{
   TextButton({selected=if(selected.size==list.size)emptySet() else list.map{it.id}.toSet()}){Text(if(selected.size==list.size)"取消" else "全选")}
   if(selected.isNotEmpty()){
-   TextButton({export=list.filter{it.id in selected}.reversed();pdf.launch("$exportName.pdf")}){Text("PDF")}
-   TextButton({export=list.filter{it.id in selected}.reversed();md.launch("$exportName.zip")}){Text("Markdown")}
+   TextButton({d.pendingExport=list.filter{it.id in selected}.reversed();pdf.launch("$exportName.pdf")}){Text("PDF")}
+   TextButton({d.pendingExport=list.filter{it.id in selected}.reversed();md.launch("$exportName.zip")}){Text("Markdown")}
    IconButton({confirm=true}){Icon(BloomIcons.Delete,"删除")}
   }
  }
@@ -147,55 +136,114 @@ import androidx.compose.ui.window.DialogProperties
    confirmButton={Button({d.renameShot(n,trimmed);renaming=null},enabled=trimmed.isNotEmpty()&&!duplicate){Text("保存")}})
  }
  if(confirm)PopupBox("删除所选 ${selected.size} 条笔记？",{confirm=false}){
-  Button({d.notes.filter{it.id in selected&&it.body==""}.forEach{d.image(it).delete()};d.notes=d.notes.filterNot{it.id in selected};d.saveNotes();selected=emptySet();confirm=false}){Text("确认删除")}
+  Button({d.deleteNotes(selected);selected=emptySet();confirm=false}){Text("确认删除")}
  }
 }
-@Composable fun Photo(d:Library,n:Note,m:Modifier,sample:Int){
- val bmp by produceState<Bitmap?>(null,n,sample){value=withContext(Dispatchers.IO){d.screenshot(n,sample)}}
- bmp?.let{Image(it.asImageBitmap(),n.title,m,contentScale=ContentScale.Fit)}
+@Composable fun Photo(d:Library,n:Note,modifier:Modifier,sample:Int){
+ var bmp by remember(n,sample){mutableStateOf<Bitmap?>(null)}
+ LaunchedEffect(n,sample){bmp=withContext(Dispatchers.IO){d.screenshot(n,sample)}}
+ bmp?.let{Image(it.asImageBitmap(),n.title,modifier,contentScale=ContentScale.Fit)}
 }
+internal fun uniquePath(path:String,used:MutableSet<String>):String{
+ var candidate=path
+ var suffix=1
+ while(!used.add(candidate))candidate=path.removeSuffix(".png")+"-${++suffix}.png"
+ return candidate
+}
+
+private fun ZipOutputStream.writeImage(d:Library,n:Note,path:String):Boolean{
+ if(n.crop==CropArea()){
+  val input=runCatching{d.image(n).inputStream()}.getOrNull()?:return false
+  input.use{
+   putNextEntry(ZipEntry(path))
+   it.copyTo(this)
+   closeEntry()
+  }
+ }else{
+  val image=runCatching{d.screenshot(n)}.getOrNull()?:return false
+  try{
+   putNextEntry(ZipEntry(path))
+   check(image.compress(Bitmap.CompressFormat.PNG,100,this))
+   closeEntry()
+  }finally{image.recycle()}
+ }
+ return true
+}
+
 fun markdown(d:Library,notes:List<Note>,out:OutputStream){
- ZipOutputStream(out).use{z->
+ ZipOutputStream(out,Charsets.UTF_8).use{z->
   val text=StringBuilder()
+  val used=mutableSetOf<String>()
   notes.forEach{n->
    text.append("## ${n.exportHeading()}\n\n")
    if(n.body.isEmpty()){
-    val path=n.exportPath()
-    z.putNextEntry(ZipEntry(path))
-    if(n.crop==CropArea())d.image(n).inputStream().use{it.copyTo(z)}
-    else{
-     val b=requireNotNull(d.screenshot(n))
-     try{check(b.compress(Bitmap.CompressFormat.PNG,100,z))}finally{b.recycle()}
-    }
-    z.closeEntry()
-    text.append("![截图]($path)\n\n")
+    val path=uniquePath(n.exportPath(),used)
+    text.append(if(z.writeImage(d,n,path))"![截图]($path)\n\n" else "（截图缺失）\n\n")
    }else text.append(n.body+"\n\n")
   }
-  z.putNextEntry(ZipEntry("notes.md"));z.write(text.toString().toByteArray());z.closeEntry()
+  z.putNextEntry(ZipEntry("notes.md"))
+  z.write(text.toString().toByteArray(Charsets.UTF_8))
+  z.closeEntry()
  }
 }
+
+internal fun pdfSample(width:Int,height:Int):Int{
+ var sample=1
+ while(width.toLong()>1060L*sample||height.toLong()>1556L*sample)sample*=2
+ return sample
+}
+
+internal fun pageEnd(start:Int,count:Int,relativeBottom:(Int)->Int):Int{
+ var line=start
+ while(line<count&&(line==start||relativeBottom(line)<=770))line++
+ return line
+}
+
+private fun Library.pdfImage(n:Note):Bitmap?=runCatching{
+ val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+ BitmapFactory.decodeFile(image(n).path,bounds)
+ if(bounds.outWidth<=0||bounds.outHeight<=0)null
+ else screenshot(n,pdfSample(bounds.outWidth,bounds.outHeight))
+}.getOrNull()
+
 fun asPdf(d:Library,notes:List<Note>,out:OutputStream){
- val pdf=PdfDocument();try{
+ val pdf=PdfDocument()
+ try{
   var page=0
+  fun newPage()=pdf.startPage(PdfDocument.PageInfo.Builder(595,842,++page).create())
   val paint=TextPaint(1).apply{textSize=14f}
   notes.forEach{n->
    val text=n.exportHeading()+"\n\n"+n.body
    val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,530).setLineSpacing(4f,1f).build()
    var line=0
    while(line<layout.lineCount){
-    val pg=pdf.startPage(PdfDocument.PageInfo.Builder(595,842,++page).create())
-    val cv=pg.canvas
-    val y=layout.getLineTop(line)
-    while(line<layout.lineCount&&layout.getLineBottom(line)-y<770)line++
-    cv.save();cv.translate(32f,32f);cv.clipRect(0,0,530,layout.getLineTop(line)-y);cv.translate(0f,-y.toFloat());layout.draw(cv);cv.restore()
-    if(n.body.isEmpty()){
-     val b=requireNotNull(d.screenshot(n))
-     val top=32f+layout.height
-     val r=minOf(530f/b.width,(810f-top)/b.height)
-     cv.drawBitmap(b,null,RectF(32f,top,32+b.width*r,top+b.height*r),null)
-     b.recycle()
-    }
-    pdf.finishPage(pg)
+    var pg=newPage()
+    try{
+     val cv=pg.canvas
+     val y=layout.getLineTop(line)
+     line=pageEnd(line,layout.lineCount){layout.getLineBottom(it)-y}
+     val used=(layout.getLineTop(line)-y).coerceIn(0,770)
+     cv.save()
+     cv.translate(32f,32f)
+     cv.clipRect(0,0,530,used)
+     cv.translate(0f,-y.toFloat())
+     layout.draw(cv)
+     cv.restore()
+     if(line==layout.lineCount&&n.body.isEmpty()){
+      val b=d.pdfImage(n)
+      try{
+       var top=32f+used
+       val height=if(b==null)24f else minOf(778f,530f*b.height/b.width)
+       if(top+height>810f){
+        pdf.finishPage(pg)
+        pg=newPage()
+        top=32f
+       }
+       if(b==null)pg.canvas.drawText("（截图缺失）",32f,top+16f,paint)
+       else pg.canvas.drawBitmap(b,null,RectF(32f,top,32f+height*b.width/b.height,top+height),null)
+      }finally{b?.recycle()}
+     }
+    }finally{pdf.finishPage(pg)}
    }
   }
   pdf.writeTo(out)

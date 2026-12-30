@@ -5,6 +5,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class JournalTest{
+ @Test fun moonKeepsDarkContrastWhenRequestedInLightMode(){
+  val scheme=Journal.Moon.scheme(false)
+  assertTrue(scheme.onPrimary.luminance()<scheme.primary.luminance())
+  assertTrue(scheme.onSurface.luminance()>scheme.surface.luminance())
+  assertTrue(scheme.onSurfaceVariant.luminance()>scheme.outlineVariant.luminance())
+ }
  @Test fun journalChoices(){
   assertEquals(7,Journal.entries.map{it.title}.distinct().size)
   for(style in Journal.entries){

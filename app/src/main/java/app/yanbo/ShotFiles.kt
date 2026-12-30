@@ -10,9 +10,27 @@ import java.util.UUID
  val target=File(folder,"${n.id}.png")
  if(target.exists())return target
  val old=File(root,target.name)
- if(!folder.isDirectory)folder.mkdirs()
- if(old.isFile&&!old.renameTo(target))return old
+ if(old.isFile){
+  if(!folder.isDirectory)folder.mkdirs()
+  if(!old.renameTo(target))return old
+ }
  return target
+}
+
+@Synchronized internal fun createShot(root:File,n:Note):File{
+ val file=screenshotFile(root,n)
+ val folder=checkNotNull(file.parentFile)
+ check(folder.isDirectory||folder.mkdirs())
+ check(file.createNewFile())
+ return file
+}
+
+@Synchronized internal fun deleteShot(root:File,n:Note):Boolean{
+ val folder=File(root,"screenshots/"+UUID.nameUUIDFromBytes(n.clip.toByteArray()))
+ val name="${n.id}.png"
+ val ok=listOf(File(folder,name),File(root,name)).map{!it.exists()||it.delete()}.all{it}
+ folder.delete() // File.delete only removes empty directories.
+ return ok
 }
 
 internal fun nextShotTitle(notes:List<Note>,clip:String):String{

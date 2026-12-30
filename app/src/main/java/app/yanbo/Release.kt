@@ -8,6 +8,11 @@ private fun versionParts(value:String):List<Int>?{
  return value.removePrefix("v").split('.').map{it.toIntOrNull()?:return null}
 }
 
+internal fun <T> validUpgrade(release:Release,packageName:String?,expected:String,version:String?,
+ code:Long,currentCode:Long,signers:Set<T>,installed:Set<T>):Boolean =
+ packageName==expected && version==release.version && code>currentCode &&
+ installed.isNotEmpty() && installed==signers
+
 fun isUpgrade(tag:String,current:String):Boolean{
  val remote=versionParts(tag)?:return false
  val local=versionParts(current)?:return false

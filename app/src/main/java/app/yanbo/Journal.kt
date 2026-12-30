@@ -32,7 +32,7 @@ internal enum class Journal(
 
  val palette=ThemePalette(title,accent,lerp(accent,Color.White,.54f),card,other)
 
- fun scheme(dark:Boolean)=palette.scheme(dark).let{scheme->
+ fun scheme(dark:Boolean)=palette.scheme(dark||this==Moon).let{scheme->
   when{
    this==Moon->scheme.copy(
     background=paper,surface=other,onSurface=ink,onBackground=ink,onSurfaceVariant=muted,

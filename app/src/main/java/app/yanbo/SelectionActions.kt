@@ -1,7 +1,6 @@
 package app.yanbo
 
 import android.app.Activity
-import android.content.IntentSender
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts.*
@@ -15,7 +14,29 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
-import kotlinx.coroutines.*
+import androidx.compose.runtime.saveable.rememberSaveable
+
+// Register outside the conditional bottom bar so recreation cannot lose a system result.
+@Composable internal fun DeleteApproval(transaction:DeleteTransaction,clear:()->Unit){
+ val system=rememberLauncherForActivityResult(StartIntentSenderForResult()){
+  transaction.approval?.answer?.complete(it.resultCode==Activity.RESULT_OK)
+ }
+ val legacy=rememberLauncherForActivityResult(RequestPermission()){transaction.approval?.answer?.complete(it)}
+ val request=transaction.approval
+ LaunchedEffect(request){
+  if(request!=null&&!request.launched){
+   request.launched=true
+   try{
+    if(request.sender!=null)system.launch(IntentSenderRequest.Builder(request.sender).build())
+    else legacy.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+   }catch(_:Exception){request.answer.complete(false)}
+  }
+ }
+ if(transaction.running){
+  LaunchedEffect(Unit){clear()}
+  AlertDialog(onDismissRequest={},title={Text("正在处理本地文件")},text={LinearProgressIndicator(Modifier.fillMaxWidth())},confirmButton={})
+ }
+}
 
 @Composable fun SelectionActions(
  d:Library,selection:List<Clip>,allSelected:Boolean,
@@ -24,22 +45,7 @@ import kotlinx.coroutines.*
  val colors=MaterialTheme.colorScheme
  val ids=remember(selection){selection.map{it.id}.toSet()}
  val grouped=remember(selection){selection.folderMembers()}
- var dialog by remember{mutableStateOf("")}
- val scope=rememberCoroutineScope()
- var waiting by remember{mutableStateOf<CompletableDeferred<Boolean>?>(null)}
- val system=rememberLauncherForActivityResult(StartIntentSenderForResult()){
-  waiting?.complete(it.resultCode==Activity.RESULT_OK)
- }
- val legacy=rememberLauncherForActivityResult(RequestPermission()){waiting?.complete(it)}
- suspend fun approve(sender:IntentSender?):Boolean{
-  val answer=CompletableDeferred<Boolean>()
-  waiting=answer
-  try{
-   if(sender!=null)system.launch(IntentSenderRequest.Builder(sender).build())
-   else legacy.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-   return answer.await()
-  }finally{waiting=null}
- }
+ var dialog by rememberSaveable{mutableStateOf("")}
  fun moveTo(group:String){
   if(group.isEmpty()){
    d.move(grouped.map{it.id}.toSet(),"")
@@ -50,29 +56,7 @@ import kotlinx.coroutines.*
   }
   cancel()
  }
- fun delete(){
-  if(ids.isEmpty()||dialog!="delete")return
-  dialog="busy"
-  scope.launch{
-   val removed=mutableSetOf<String>()
-   var stopped=false
-   try{
-    stopped=!deleteLocal(d,selection,removed,::approve)
-   }catch(e:CancellationException){throw e}
-   catch(e:Exception){stopped=true}
-   finally{
-    d.deleted(removed)
-    val failed=ids.size-removed.size
-    d.notice=when{
-     failed==0->"已从本地删除 ${removed.size} 个视频"
-     stopped&&removed.isEmpty()->"删除已取消或未获授权"
-     else->"已删除 ${removed.size} 个，$failed 个未删除，请检查文件权限"
-    }
-    dialog=""
-    cancel()
-   }
-  }
- }
+
  Surface(shadowElevation=6.dp){
   Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=12.dp)){
    Row(verticalAlignment=Alignment.CenterVertically){
@@ -93,7 +77,7 @@ import kotlinx.coroutines.*
     action(BloomIcons.Check,"观看标记","mark")
     action(BloomIcons.RemoveFolder,"移出文件夹","remove",grouped.isNotEmpty())
     action(BloomIcons.MoveFolder,"转移分类","move")
-    action(BloomIcons.Delete,"本地删除","delete")
+    action(BloomIcons.Delete,"删除","chooseDelete")
    }
   }
  }
@@ -121,6 +105,17 @@ import kotlinx.coroutines.*
    dismissButton={TextButton({dialog=""}){Text("取消")}},
    confirmButton={Button({moveTo("")}){Text("确认移除")}}
   )
+  "chooseDelete"->PopupBox("删除 · ${ids.size} 项",{dialog=""}){
+   Line("仅从列表移除（保留本地文件）",""){dialog="forget"}
+   Line("从本地删除",""){dialog="delete"}
+  }
+  "forget"->AlertDialog(
+   onDismissRequest={dialog=""},
+   title={Text("从列表移除 ${ids.size} 个视频？")},
+   text={Text("将移除列表记录和播放进度。本地文件、笔记和截图会保留。")},
+   dismissButton={TextButton({dialog=""}){Text("取消")}},
+   confirmButton={Button({d.deleted(ids);cancel()}){Text("确认移除")}}
+  )
   "delete"->AlertDialog(
    onDismissRequest={dialog=""},
    title={Text("从本地删除 ${ids.size} 个视频？")},
@@ -130,8 +125,7 @@ import kotlinx.coroutines.*
     Text("将删除手机上的原文件，可能无法恢复。已保存的笔记和截图会保留。",Modifier.padding(top=14.dp),color=colors.error)
    }},
    dismissButton={TextButton({dialog=""}){Text("取消")}},
-   confirmButton={Button(::delete,colors=ButtonDefaults.buttonColors(containerColor=colors.error)){Text("删除原文件")}}
+   confirmButton={Button({dialog="";d.deletion.start(selection);cancel()},colors=ButtonDefaults.buttonColors(containerColor=colors.error)){Text("删除原文件")}}
   )
-  "busy"->AlertDialog(onDismissRequest={},title={Text("正在处理本地文件")},text={LinearProgressIndicator(Modifier.fillMaxWidth())},confirmButton={})
  }
 }

@@ -12,6 +12,23 @@ import java.io.*
 import android.net.Uri
 
 class SmokeRunner:Instrumentation(){
+ @Suppress("DEPRECATION")
+ private fun checkDishTiles(){
+  for((sheet,menu) in dishes.flatten().groupBy{it.sheet}){
+   targetContext.assets.open("meals/$sheet.webp").use{input->
+    val decoder=if(android.os.Build.VERSION.SDK_INT>=31)android.graphics.BitmapRegionDecoder.newInstance(input)
+     else android.graphics.BitmapRegionDecoder.newInstance(input,false)
+    requireNotNull(decoder)
+    try{
+     for(dish in menu){
+      val (l,t,r,b)=dish.region(decoder.width,decoder.height)
+      val tile=decoder.dishTile(dish)
+      try{check(tile.width==r-l&&tile.height==b-t){dish.name}}finally{tile.recycle()}
+     }
+    }finally{decoder.recycle()}
+   }
+  }
+ }
  override fun onCreate(args:Bundle?){super.onCreate(args);start()}
  private fun find(n:AccessibilityNodeInfo?,name:String):AccessibilityNodeInfo?{
   if(n==null||n.packageName?.toString()!="app.yanbo")return null
@@ -109,7 +126,20 @@ class SmokeRunner:Instrumentation(){
     d.clips=listOf(sample)
     d.update(sample)
    }
-   Thread.sleep(1500)
+   // Cancel on the same main-loop turn, before the service can receive onStartCommand.
+   val blocked=requireNotNull(parseDownload("https://127.0.0.1/test.mp4"))
+   runOnMainSync{
+    VideoDownloadService.start(a,blocked)
+    VideoDownloadService.cancel()
+   }
+   Thread.sleep(2900)
+   check(VideoDownloadService.state.value?.status=="下载已取消")
+   runOnMainSync{VideoDownloadService.start(a,blocked)}
+   for(i in 1..50){
+    if(VideoDownloadService.state.value?.running==false)break
+    Thread.sleep(100)
+   }
+   check(VideoDownloadService.state.value?.status=="仅支持公网下载地址")
    click("播放")
    Thread.sleep(1500)
    checkLandscapeGestures(a)
@@ -130,6 +160,7 @@ class SmokeRunner:Instrumentation(){
    markdown(d,listOf(n),zip)
    check(zip.size()>1000)
    click("笔记");click("今日吃什么");click("换一个")
+   checkDishTiles()
    out.putString("stream","OK position=$pos seconds=${d.total} pdf=${pdf.size()} zip=${zip.size()}")
    runOnMainSync{a.finish()}
   }catch(e:Throwable){out.putString("stream",e.stackTraceToString().take(800))}

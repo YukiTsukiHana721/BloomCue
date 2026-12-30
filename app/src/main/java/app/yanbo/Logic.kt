@@ -5,7 +5,8 @@ import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-data class Clip(val id:String,val title:String,val duration:Long=0,val group:String="",val pos:Long=0,val done:Boolean=false){
+data class Clip(val id:String,val title:String,val duration:Long=0,val group:String="",val pos:Long=0,val done:Boolean=false,val document:String=""){
+ val source get()=document.ifEmpty{id}
  val order=natural(title)
 }
 fun Clip.startPosition()=if(duration>0&&pos>=duration)0L else pos.coerceAtLeast(0L)
@@ -100,7 +101,7 @@ fun mergeVideos(current:List<Clip>,selected:List<Clip>,group:String):List<Clip>{
    result+=c.copy(group=group)
   }else{
    val prev=result[i]
-   result[i]=prev.copy(title=c.title,group=group.ifEmpty{prev.group},duration=c.duration.takeIf{it>0}?:prev.duration)
+   result[i]=prev.copy(title=c.title,document=c.document.ifEmpty{prev.document},group=group.ifEmpty{prev.group},duration=c.duration.takeIf{it>0}?:prev.duration)
   }
  }
  return result
@@ -114,9 +115,13 @@ fun stamp(ms:Long):String{
  return (if(s>=3600)"${s/3600}:" else "")+"%02d:%02d".format(s/60%60,s%60)
 }
 fun study(s:Long)=if(s>=3600)"${s/3600}小时${s/60%60}分钟" else "${s/60}分钟${s%60}秒"
+internal fun playbackRate(raw:String,hold:Boolean=false):Float=
+ raw.toFloatOrNull()?.takeIf{it.isFinite()}?.coerceIn(if(hold)1.5f else .25f,4f)?:if(hold)2f else 1f
+internal fun skipSeconds(raw:String)=raw.toIntOrNull()?.coerceIn(5,60)?:DEFAULT_SKIP_SECONDS
+internal fun targetDay(raw:String)=runCatching{LocalDate.parse(raw)}.getOrNull()?.takeIf{it.year in 1..9999}
 fun countdown(date:String,today:LocalDate):String{
- if(date.isEmpty())return "设置目标日期"
- val n=ChronoUnit.DAYS.between(today,LocalDate.parse(date))
+ val day=targetDay(date)?:return "设置目标日期"
+ val n=ChronoUnit.DAYS.between(today,day)
  return when{n>0->"$n 天";n==0L->"考试加油";else->"已结束"}
 }
 fun choose(menu:List<String>,last:String)=menu.filter{it!=last}.randomOrNull()?:menu.firstOrNull().orEmpty()

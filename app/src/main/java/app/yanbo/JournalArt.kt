@@ -3,6 +3,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
@@ -302,8 +304,17 @@ private fun DrawScope.sunset(){
  withTransform({translate(-1f,10f);scale(.83f,.83f,Offset.Zero)}){lilies(false,true)}
  withTransform({translate(70f,14f);scale(.71f,.71f,Offset.Zero)}){lilies(false,true)}
 }
-@Composable internal fun Botanical(m:Journal,mod:Modifier=Modifier){
- Canvas(mod.size(112.dp,65.dp)){
+// Retain the display list, including strokes extending past the decoration's layout bounds.
+@Composable private fun Decoration(modifier:Modifier,paint:DrawScope.()->Unit){
+ Spacer(modifier.drawWithCache{
+  val layer=obtainGraphicsLayer()
+  layer.record{paint()}
+  onDrawBehind{drawLayer(layer)}
+ })
+}
+
+@Composable internal fun Botanical(m:Journal,modifier:Modifier=Modifier){
+ Decoration(modifier.size(112.dp,65.dp)){
   scale(size.width/112,size.width/112,Offset.Zero){
    when(m){Journal.Lavender->lavender();Journal.Cherry->cherries();Journal.Osmanthus->osmanthus();Journal.Camellia->camellias();Journal.Jasmine->jasmines();Journal.Sunset->sunset();else->eclipse(true)}
   }
@@ -470,16 +481,29 @@ private fun DrawScope.garden(m:Journal,w:Float,h:Float,top:Float){
  }
 }
 
-@Composable internal fun PaperTexture(m:Journal,statusInset:Dp,mod:Modifier){
- Canvas(mod.graphicsLayer()){
-  if(size.isEmpty())return@Canvas
+@Composable internal fun PaperTexture(m:Journal,statusInset:Dp,modifier:Modifier){
+ val texture=remember(m,statusInset){
+  Modifier.drawWithCache{
+   if(size.isEmpty())return@drawWithCache onDrawBehind{}
+   val bitmap=ImageBitmap(size.width.roundToInt(),size.height.roundToInt())
+   CanvasDrawScope().draw(this,layoutDirection,androidx.compose.ui.graphics.Canvas(bitmap),size){
+    paintPaper(m,statusInset)
+   }
+   bitmap.prepareToDraw()
+   onDrawBehind{drawImage(bitmap)}
+  }
+ }
+ Spacer(modifier.then(texture))
+}
+
+private fun DrawScope.paintPaper(m:Journal,statusInset:Dp){
   val r=kotlin.random.Random(75)
   val px=minOf(1.dp.toPx(),size.width/358f)
   repeat(2400){drawCircle(m.ink.copy(.058f),r.nextFloat()*px*.45f,Offset(r.nextFloat()*size.width,r.nextFloat()*size.height))}
   val topPx=statusInset.toPx()
   val top=topPx/px
   val h=size.height/px-top
-  if(h<=0f)return@Canvas
+  if(h<=0f)return
   val w=size.width/px
   withTransform({translate(0f,topPx);scale(px,px,Offset.Zero)}){
    val faint=m.rule.copy(.16f)
@@ -531,10 +555,9 @@ private fun DrawScope.garden(m:Journal,w:Float,h:Float,top:Float){
    }
    if(m==Journal.Osmanthus){gold(185f,62f,3f);gold(205f,47f,2.2f);gold(w-36f,218f,4f);gold(w-49f,224f,2.2f)}
   }
- }
 }
-@Composable internal fun Tape(m:Journal,mod:Modifier){
- Canvas(mod.size(75.dp,16.dp)){
+@Composable internal fun Tape(m:Journal,modifier:Modifier){
+ Decoration(modifier.size(75.dp,16.dp)){
   val k=size.width/75
   scale(k,k,Offset.Zero){
    val cut=Path().apply{
@@ -567,8 +590,8 @@ private fun DrawScope.garden(m:Journal,w:Float,h:Float,top:Float){
   }
  }
 }
-@Composable internal fun Corner(m:Journal,index:Int,mod:Modifier){
- Canvas(mod.size(49.dp,49.dp)){
+@Composable internal fun Corner(m:Journal,index:Int,modifier:Modifier){
+ Decoration(modifier.size(49.dp,49.dp)){
   val k=size.width/49
   scale(k,k,Offset.Zero){
    when(m){
@@ -595,8 +618,8 @@ private fun DrawScope.garden(m:Journal,w:Float,h:Float,top:Float){
  }
 }
 
-@Composable internal fun QuoteSprig(mod:Modifier){
- Canvas(mod){
+@Composable internal fun QuoteSprig(modifier:Modifier){
+ Canvas(modifier){
   val k=size.height/53f
   scale(k,k,Offset.Zero){
    for(i in 0..5){

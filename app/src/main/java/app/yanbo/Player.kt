@@ -27,6 +27,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.activity.compose.*
 import android.net.Uri
 import kotlinx.coroutines.*
+import androidx.lifecycle.viewModelScope
 import androidx.compose.foundation.gestures.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -78,11 +79,15 @@ private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Un
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable fun Player(d:Library,c:Clip,active:Boolean,playerLock:MutableState<Boolean>,open:(String)->Unit,exit:()->Unit){
  val a=LocalContext.current as MainActivity
- val p=remember{ExoPlayer.Builder(a).setHandleAudioBecomingNoisy(true).build()}
- val view=remember{a.layoutInflater.inflate(R.layout.video,null) as PlayerView}
+ val p=remember{ExoPlayer.Builder(a).setHandleAudioBecomingNoisy(true)
+  .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true)
+  .build()}
+ val view=remember{a.layoutInflater.inflate(R.layout.video,a.findViewById<ViewGroup>(android.R.id.content),false) as PlayerView}
  val window=a.window
  var independent by option(d,"独立倍速","开")
- var speed by option(d,if(independent=="开")"倍速:"+c.group else "倍速","1.0")
+ var savedSpeed by option(d,if(independent=="开")"倍速:"+c.group else "倍速","1.0")
+ var previewRate by remember{mutableStateOf<Float?>(null)}
+ val speed=previewRate?:playbackRate(savedSpeed)
  var hold by option(d,"长按","2.0")
  val landscape=LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
  var skip by option(d,if(landscape)"横屏单击跳转" else "快进",DEFAULT_SKIP_SECONDS.toString())
@@ -117,7 +122,7 @@ private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Un
   hideJump=scope.launch{delay(850);jump=null}
  }
  fun tapSide(forward:Boolean){
-  if(playbackEnabled())applyJump(seekJump(p.currentPosition,p.duration,forward,skip.toInt()))
+  if(playbackEnabled())applyJump(seekJump(p.currentPosition,p.duration,forward,skipSeconds(skip)))
   else controls=!controls
  }
  fun setLock(value:Boolean){
@@ -127,7 +132,8 @@ private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Un
   controls=!value
  }
  val list=remember(d.clips,c.group){d.clips.filter{it.group==c.group}.sortedBy{it.order}}
- val following=list.getOrNull(list.indexOfFirst{it.id==c.id}+1)
+ val following by rememberUpdatedState(list.getOrNull(list.indexOfFirst{it.id==c.id}+1))
+ var tracks by remember{mutableStateOf(Tracks.EMPTY)}
  fun persist(){
   val current=d.clips.firstOrNull{it.id==c.id}?:return
   if(p.duration>0)d.update(current.progress(p.currentPosition,p.duration,p.playbackState==androidx.media3.common.Player.STATE_ENDED))
@@ -141,13 +147,29 @@ private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Un
    p.play()
   }
  }
- fun bitmap()=(view.videoSurfaceView as? TextureView)?.bitmap
+ fun bitmap(maxEdge:Int=Int.MAX_VALUE):Bitmap?{
+  val texture=view.videoSurfaceView as? TextureView?:return null
+  if(!texture.isAvailable||texture.width<=0||texture.height<=0)return null
+  val scale=minOf(1f,maxEdge.toFloat()/maxOf(texture.width,texture.height))
+  return texture.getBitmap((texture.width*scale).roundToInt().coerceAtLeast(1),
+   (texture.height*scale).roundToInt().coerceAtLeast(1))
+ }
  fun shot(){
   val b=bitmap()?:run{d.notice="当前画面暂时无法截图";return}
-  val n=Note(System.currentTimeMillis(),c.id,nextShotTitle(d.notes,c.id),course=c.group,lesson=c.title)
-  scope.launch{
-   val ok=withContext(Dispatchers.IO){try{runCatching{d.image(n).outputStream().use{b.compress(Bitmap.CompressFormat.PNG,100,it)}}.getOrDefault(false)}finally{b.recycle()}}
-   if(ok){d.add(n,notify=false);recentShot=n} else d.notice="截图保存失败"
+  val n=Note(d.nextNoteId(),c.id,"",course=c.group,lesson=c.title)
+  d.viewModelScope.launch{
+   val ok=withContext(Dispatchers.IO){
+    try{
+     val file=runCatching{createShot(d.dir,n)}.getOrNull()?:return@withContext false
+     runCatching{file.outputStream().use{b.compress(Bitmap.CompressFormat.PNG,100,it)}}.getOrDefault(false)
+      .also{if(!it)file.delete()}
+    }finally{b.recycle()}
+   }
+   if(ok){
+    val saved=n.copy(title=nextShotTitle(d.notes,c.id))
+    d.add(saved,notify=false)
+    if(scope.isActive)recentShot=saved
+   }else d.notice="截图保存失败"
   }
  }
  BackHandler{if(panel!="")panel="" else if(locked)setLock(false) else exit()}
@@ -159,11 +181,13 @@ private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Un
   val brightness=window.attributes.screenBrightness
   view.player=p
   p.addListener(object:androidx.media3.common.Player.Listener{
+   override fun onTracksChanged(value:Tracks){tracks=value}
    override fun onPlayerError(e:PlaybackException){error="无法播放 · "+e.errorCodeName+"\n请检查文件授权或视频编码"}
    override fun onIsPlayingChanged(value:Boolean){running=value;view.keepScreenOn=value}
    override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){
     pausedAt=if(playWhenReady)null else SystemClock.elapsedRealtime()
     if(!playWhenReady){
+     d.flushStats();persist()
      fast=false
      if(!locked)controls=true
     }
@@ -172,16 +196,16 @@ private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Un
     if(reason==MediaPlayer.DISCONTINUITY_REASON_SEEK&&!p.playWhenReady)pausedAt=null
    }
   })
-  p.setMediaItem(MediaItem.fromUri(Uri.parse(c.id)),c.startPosition())
+  p.setMediaItem(MediaItem.fromUri(Uri.parse(c.source)),c.startPosition())
   p.prepare();p.playWhenReady=active
   onDispose{
-   persist();view.player=null;p.release()
+   d.flushStats();persist();view.player=null;p.release()
    window.attributes=window.attributes.apply{screenBrightness=brightness}
    bars.show(WindowInsetsCompat.Type.systemBars())
   }
  }
  LaunchedEffect(active){if(!active){p.pause();persist()}}
- LaunchedEffect(speed,fast){p.setPlaybackSpeed((if(fast)hold else speed).toFloat())}
+ LaunchedEffect(speed,fast,hold){p.setPlaybackSpeed(if(fast)playbackRate(hold,true) else speed)}
  LaunchedEffect(recentShot){if(recentShot!=null){delay(4500);recentShot=null}}
  LaunchedEffect(controls,running,panel,drag!=null){if(running&&panel==""&&drag==null){delay(3000);controls=false}}
  val foreground by rememberUpdatedState(active)
@@ -198,10 +222,12 @@ private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Un
    if(elapsed>=1000){d.tick();elapsed-=1000}
    pos=p.currentPosition
    if(p.duration>0)len=p.duration
-   if(now-lastSave>=5000||(!watched&&reachedCompletion(pos,p.duration))){persist();lastSave=now}
+   if(now-lastSave>=30000||(!watched&&reachedCompletion(pos,p.duration))){persist();lastSave=now}
    if(p.playbackState==androidx.media3.common.Player.STATE_ENDED){
     controls=true
-    if(auto=="开"&&following!=null&&foreground&&cropping==null&&drag==null){open(following.id);break}
+    d.flushStats()
+    val nextClip=following
+    if(auto=="开"&&nextClip!=null&&foreground&&panel.isEmpty()&&cropping==null&&drag==null){open(nextClip.id);break}
    }
   }
  }
@@ -270,7 +296,7 @@ private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Un
       if(change.id!=down.id||change.isConsumed||fast||scale!=1f||!p.isPlaying||drag!=null)break
       val delta=change.position-down.position
       if(abs(delta.y)>viewConfiguration.touchSlop&&abs(delta.y)>abs(delta.x))break
-      val seconds=swipeSeconds(delta.x,delta.y,size.width,threshold,skip.toInt())
+      val seconds=swipeSeconds(delta.x,delta.y,size.width,threshold,skipSeconds(skip))
       if(seconds!=lastSeconds){
        jump=null
        swipe=if(seconds==0)null else seekJump(origin,p.duration,seconds>0,abs(seconds))
@@ -284,8 +310,11 @@ private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Un
     }finally{swipe=null}
    }
   })
-  if(error!="")Text(error,Modifier.align(Alignment.Center),color=white)
-  if(fast)PlaybackHint(hold+"× 快进",Modifier.align(Alignment.TopCenter).padding(top=12.dp))
+  if(error!="")Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally){
+   Text(error,color=white)
+   Button({error="";p.prepare();p.play()}){Text("重试")}
+  }
+  if(fast)PlaybackHint(playbackRate(hold,true).toString()+"× 快进",Modifier.align(Alignment.TopCenter).padding(top=12.dp))
   if(!fast&&panel=="")CompositionLocalProvider(LocalContentColor provides white){
    val lockPosition=if(landscape)BiasAlignment(-1f,-.36f) else Alignment.CenterStart
    if(locked||controls||barsVisible.currentState)IconButton({setLock(!locked)},Modifier.align(lockPosition).padding(start=12.dp).background(Color.Black.copy(.38f),RoundedCornerShape(30.dp))){
@@ -312,15 +341,15 @@ private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Un
       IconButton({toggle()}){Icon(if(running)BloomIcons.Pause else BloomIcons.Play,"播放或暂停")}
       IconButton({following?.let{open(it.id)}},enabled=following!=null){Icon(BloomIcons.Skip,"下一集")}
       Text(stamp(drag?:pos)+" / "+stamp(len),Modifier.weight(1f),fontSize=13.sp)
-      TextButton({panel="播放倍速"}){Text(speed+"×",color=white)}
+      TextButton({panel="播放倍速"}){Text(speed.toString()+"×",color=white)}
       TextButton({panel="选集"}){Text("选集",color=white)}
-      IconButton({a.requestedOrientation=if(a.resources.configuration.orientation==2)1 else 6}){Icon(BloomIcons.Rotate,"旋转")}
+      IconButton({a.requestedOrientation=if(landscape)ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE}){Icon(BloomIcons.Rotate,"旋转")}
      }
     }
     }
    }
   }
-  if(!locked&&panel.isEmpty())drag?.let{SeekPreview(c.id,it,len)}
+  if(!locked&&panel.isEmpty())drag?.let{SeekPreview(c.source,it,len)}
   if(!locked&&panel.isEmpty()&&drag==null&&swipe==null)recentShot?.let{note->
    TextButton({
     p.pause()
@@ -374,24 +403,27 @@ private suspend fun PointerInputScope.lockedDoubleTap(radius:Float,toggle:()->Un
      if(!inlineSearch)VideoSearch(query,{query=it},Modifier.fillMaxWidth().padding(bottom=6.dp))
      Episodes(list,c.id,query){id->panel="";open(id)}
     }
-    "AI 伴学"->Assistant(d,c,p.currentPosition){bitmap()}
+    "AI 伴学"->Assistant(d,c,p.currentPosition){bitmap(1280)}
     "播放倍速"->Column(Modifier.verticalScroll(rememberScrollState())){
-     SlimSlider(speed.toFloat(),{speed=((it*20).roundToInt()/20f).toString()},.25f..4f,
+     DisposableEffect(Unit){onDispose{previewRate=null}}
+     SlimSlider(speed,{previewRate=(it*20).roundToInt()/20f},.25f..4f,
+      onFinish={savedSpeed=(previewRate?:speed).toString();previewRate=null},
       modifier=Modifier.padding(horizontal=4.dp),thumbSize=10.dp,trackHeight=2.dp)
-     Text("当前 "+speed+"×")
-     listOf("0.5","1.0","1.25","1.5","1.75","2.0","2.5","3.0","4.0").forEach{v->Line(v+"×",""){speed=v;panel=""}}
+     Text("当前 "+speed.toString()+"×")
+     listOf("0.5","1.0","1.25","1.5","1.75","2.0","2.5","3.0","4.0").forEach{v->Line(v+"×",""){savedSpeed=v;panel=""}}
     }
     else->Column(Modifier.verticalScroll(rememberScrollState())){
-     Line("播放倍速",speed+"×"){panel="播放倍速"}
-     Line("长按加速",hold+"×"){hold=next(hold,listOf("1.5","2.0","2.5","3.0","4.0"))}
-     Line(if(landscape)"边缘单击快进后退" else "双击快进后退",skip+" 秒"){skip=next(skip,listOf("5","10","15","30","60"))}
+     Line("播放倍速",speed.toString()+"×"){panel="播放倍速"}
+     Line("长按加速",playbackRate(hold,true).toString()+"×"){hold=next(hold,listOf("1.5","2.0","2.5","3.0","4.0"))}
+     Line(if(landscape)"边缘单击快进后退" else "双击快进后退",skipSeconds(skip).toString()+" 秒"){skip=next(skip,listOf("5","10","15","30","60"))}
      Line("恢复回退",when(rewind){"智能"->"智能";"0"->"关闭";else->"$rewind 秒"}){rewind=next(rewind,listOf("智能","0","3","5","10"))}
      Line("画面比例",fit){fit=next(fit,listOf("适应","铺满","拉伸"))}
      Line("自动连播",auto){auto=flip(auto)}
      Line("独立倍速记忆",independent){independent=flip(independent)}
      listOf(C.TRACK_TYPE_AUDIO,C.TRACK_TYPE_TEXT).forEach{type->
-      if(type==C.TRACK_TYPE_TEXT)Line("关闭字幕",""){p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type,true).build()}
-      p.currentTracks.groups.filter{it.type==type}.forEach{g->repeat(g.length){i->
+      val groups=tracks.groups.filter{it.type==type}
+      if(type==C.TRACK_TYPE_TEXT&&groups.isNotEmpty())Line("关闭字幕","",if(!tracks.isTypeSelected(type))BloomIcons.Check else null){p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type,true).build()}
+      groups.forEach{g->repeat(g.length){i->
        val f=g.getTrackFormat(i)
        Line((if(type==C.TRACK_TYPE_AUDIO)"音轨 " else "字幕 ")+(f.label?:f.language?:i.toString()),"",if(g.isTrackSelected(i))BloomIcons.Check else null){
         p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type,false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup,i)).build();panel=""

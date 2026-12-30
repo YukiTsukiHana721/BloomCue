@@ -2,13 +2,17 @@ package app.yanbo
 
 data class Dish(val name:String,val sheet:Int,val tile:Int){
  fun region(width:Int,height:Int):IntArray{
+  require(width>0&&height>0)
   val x=tile%5
   val y=tile/5
   val edges=columnEdges[sheet][y]
   val left=when{sheet==5&&tile==7->565;x==0->0;else->edges[x-1]}
   val right=when{sheet==5&&tile==6->588;x==4->width;else->edges[x]}
   val rows=rowEdges[sheet]
-  return intArrayOf(left,if(y==0)0 else rows[y-1],right,if(y==3)height else rows[y])
+  val x0=left.coerceIn(0,width-1)
+  val y0=(if(y==0)0 else rows[y-1]).coerceIn(0,height-1)
+  return intArrayOf(x0,y0,right.coerceIn(x0+1,width),
+   (if(y==3)height else rows[y]).coerceIn(y0+1,height))
  }
 }
 

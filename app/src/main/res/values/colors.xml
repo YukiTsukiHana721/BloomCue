@@ -1,4 +1,10 @@
 <resources>
-    <color name="launcher_blush">#FFDCE8</color>
+    <color name="paper_camellia">#FFE6D8</color>
+    <color name="paper_lavender">#EAE1FF</color>
+    <color name="paper_jasmine">#D0E9DD</color>
+    <color name="paper_cherry">#FFCEE5</color>
+    <color name="paper_osmanthus">#FFF0C5</color>
+    <color name="paper_sunset">#FFE1C3</color>
+    <color name="paper_moon">#11111E</color>
     <color name="launch_background">#FFF9FB</color>
 </resources>

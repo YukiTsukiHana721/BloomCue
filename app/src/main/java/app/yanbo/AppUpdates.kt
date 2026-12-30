@@ -3,6 +3,9 @@ package app.yanbo
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.pm.PackageInfo
+import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
 import android.net.ConnectivityManager
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
@@ -18,10 +21,10 @@ private val client by lazy{
  OkHttpClient.Builder().followSslRedirects(false).callTimeout(3,TimeUnit.MINUTES).build()
 }
 
-private fun latestRelease():Release{
+private suspend fun latestRelease():Release{
  val request=Request.Builder().url("https://api.github.com/repos/$REPOSITORY/releases/latest")
   .header("Accept","application/vnd.github+json").header("User-Agent","BloomCue").build()
- val json=client.newCall(request).apply{timeout().timeout(20,TimeUnit.SECONDS)}.execute().use{
+ val json=client.newCall(request).apply{timeout().timeout(20,TimeUnit.SECONDS)}.await{
   check(it.isSuccessful)
   JSONObject(it.body!!.string())
  }
@@ -29,11 +32,17 @@ private fun latestRelease():Release{
  val tag=json.getString("tag_name")
  val assets=json.getJSONArray("assets")
  val name="BloomCue-"+tag.removePrefix("v")+".apk"
- val apk=(0 until assets.length()).map{assets.getJSONObject(it)}.single{it.getString("name")==name}
+ val apk=(0 until assets.length()).mapNotNull{assets.optJSONObject(it)}.single{it.optString("name")==name}
  return Release(tag,apk.getLong("size"),apk.getString("digest"))
 }
 
 @Suppress("DEPRECATION")
+private fun signatureFlags()=if(Build.VERSION.SDK_INT>=28)PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+
+@Suppress("DEPRECATION")
+private fun PackageInfo.certificates()=
+ (if(Build.VERSION.SDK_INT>=28)signingInfo?.apkContentsSigners else signatures)?.toSet().orEmpty()
+
 private fun verifyApk(context:Context,file:File,release:Release):Boolean{
  if(file.length()!=release.bytes)return false
  val digest=MessageDigest.getInstance("SHA-256")
@@ -47,15 +56,15 @@ private fun verifyApk(context:Context,file:File,release:Release):Boolean{
  }
  if("sha256:"+digest.digest().joinToString(""){"%02x".format(it)}!=release.digest)return false
  val pm=context.packageManager
- val current=pm.getPackageInfo(context.packageName,PackageManager.GET_SIGNATURES)
- val next=pm.getPackageArchiveInfo(file.path,PackageManager.GET_SIGNATURES)?:return false
- return next.packageName==context.packageName && next.versionName==release.version &&
-  next.versionCode>BuildConfig.VERSION_CODE && !current.signatures.isNullOrEmpty() &&
-  current.signatures.contentEquals(next.signatures)
+ val current=pm.getPackageInfo(context.packageName,signatureFlags())
+ val next=pm.getPackageArchiveInfo(file.path,signatureFlags())?:return false
+ return validUpgrade(release,next.packageName,context.packageName,next.versionName,
+  PackageInfoCompat.getLongVersionCode(next),PackageInfoCompat.getLongVersionCode(current),
+  next.certificates(),current.certificates())
 }
 
 class AppUpdates(private val app:Context,private val prefs:SharedPreferences,private val scope:CoroutineScope){
- var automatic by mutableStateOf(prefs.getBoolean("automaticUpdates",false))
+ var automatic by mutableStateOf(prefs.flag("automaticUpdates"))
   private set
  var busy by mutableStateOf(false)
   private set
@@ -67,6 +76,14 @@ class AppUpdates(private val app:Context,private val prefs:SharedPreferences,pri
   private set
  private val network get()=app.getSystemService(ConnectivityManager::class.java)
  private var automaticJob:Job?=null
+ private var manualJob:Job?=null
+ private val cleanup=scope.launch(Dispatchers.IO){
+  runCatching{
+   val apk=File(app.cacheDir,"updates/BloomCue.apk")
+   val info=if(apk.isFile)app.packageManager.getPackageArchiveInfo(apk.path,0) else null
+   if(info!=null && PackageInfoCompat.getLongVersionCode(info)<=BuildConfig.VERSION_CODE.toLong())apk.delete()
+  }
+ }
  private val today get()=LocalDate.now().toString()
 
  fun enable(value:Boolean){
@@ -76,7 +93,7 @@ class AppUpdates(private val app:Context,private val prefs:SharedPreferences,pri
  }
 
  fun checkIfDue(){
-  if(automatic && prefs.getString("lastUpdateCheck",null)!=today)checkNow(true)
+  if(automatic && prefs.text("lastUpdateCheck")!=today)checkNow(true)
  }
 
  fun checkNow(auto:Boolean=false){
@@ -92,7 +109,10 @@ class AppUpdates(private val app:Context,private val prefs:SharedPreferences,pri
      return@launch
     }
     installer=null
-    if(auto && !network.isActiveNetworkMetered)fetch(release,true)
+    if(auto && !network.isActiveNetworkMetered){
+     fetch(release,true)
+     if(network.isActiveNetworkMetered)return@launch
+    }
     else status="有新版本 "+release.version
     available=release
    }catch(e:CancellationException){
@@ -107,15 +127,16 @@ class AppUpdates(private val app:Context,private val prefs:SharedPreferences,pri
 
  private suspend fun fetch(release:Release,auto:Boolean){
   status="正在下载…"
-  try{
-   installer=withContext(Dispatchers.IO){
+  cleanup.join()
+  installer=withContext(Dispatchers.IO){
     val dir=File(app.cacheDir,"updates").apply{mkdirs()}
     val apk=File(dir,"BloomCue.apk")
     if(!verifyApk(app,apk,release)){
      val temp=File.createTempFile("update",".apk",dir)
      try{
       val request=Request.Builder().url(release.url).build()
-      client.newCall(request).execute().use{response->
+      val owner=currentCoroutineContext()
+      client.newCall(request).await{response->
        check(response.isSuccessful)
        val input=response.body!!.byteStream()
        temp.outputStream().use{output->
@@ -123,7 +144,7 @@ class AppUpdates(private val app:Context,private val prefs:SharedPreferences,pri
         var total=0L
         var lastPercent=-1
         while(true){
-         ensureActive()
+         owner.ensureActive()
          val n=input.read(buffer)
          if(n<0)break
          total+=n
@@ -131,34 +152,48 @@ class AppUpdates(private val app:Context,private val prefs:SharedPreferences,pri
          val percent=(total*100/release.bytes).toInt()
          if(lastPercent!=percent){
           check(!auto || !network.isActiveNetworkMetered)
-          withContext(Dispatchers.Main){status="正在下载 $percent%"}
+          scope.launch{if(owner.isActive)status="正在下载 $percent%"}
           lastPercent=percent
          }
          output.write(buffer,0,n)
         }
        }
       }
+      ensureActive()
+      check(!auto || !network.isActiveNetworkMetered)
       check(verifyApk(app,temp,release))
       check(temp.renameTo(apk))
      }finally{temp.delete()}
     }
     apk
    }
-   status="已下载并校验"
-  }catch(e:CancellationException){throw e}
-  catch(_:Exception){status="下载或校验失败，请重试"}
+  status="已下载并校验"
  }
 
- fun download(){
+ private fun manual(action:suspend (Release)->Unit){
   val release=available?:return
   if(busy)return
-  scope.launch{
+  manualJob=scope.launch{
    busy=true
-   try{fetch(release,false)}finally{busy=false}
+   try{action(release)}
+   catch(e:CancellationException){status="";throw e}
+   catch(_:Exception){installer=null;status="下载或校验失败，请重试"}
+   finally{busy=false}
   }
  }
 
+ fun download()=manual{fetch(it,false)}
+
+ fun installVerified(install:(File)->Unit)=manual{release->
+  val apk=checkNotNull(installer)
+  status="正在校验…"
+  check(withContext(Dispatchers.IO){verifyApk(app,apk,release)})
+  status="已下载并校验"
+  install(apk)
+ }
+
  fun dismiss(){
-  if(!busy)available=null
+  manualJob?.cancel()
+  available=null
  }
 }

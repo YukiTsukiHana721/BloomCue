@@ -24,12 +24,34 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.transformLatest
 import kotlin.math.roundToInt
 
-private fun MediaMetadataRetriever.frameAt(ms:Long,exact:Boolean):Bitmap?{
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+private val thumbnailSlots=Semaphore(3)
+private val thumbnails=object:android.util.LruCache<String,Bitmap>(12*1024*1024){
+ override fun sizeOf(key:String,value:Bitmap)=value.allocationByteCount
+}
+
+internal suspend fun thumbnail(context:android.content.Context,id:String,framed:Boolean):Bitmap?{
+ val key="$framed:$id"
+ return thumbnails.get(key)?:thumbnailSlots.withPermit{
+  thumbnails.get(key)?:withContext(Dispatchers.IO){
+   runCatching{MediaMetadataRetriever().run{
+    try{
+     setDataSource(context,Uri.parse(id))
+     if(framed)frameAt(1000,false,720,405) else frameAt(1000,false,320,180)
+    }finally{release()}
+   }}.getOrNull()?.also{thumbnails.put(key,it)}
+  }
+ }
+}
+
+private fun MediaMetadataRetriever.frameAt(ms:Long,exact:Boolean,width:Int=384,height:Int=216):Bitmap?{
  val option=if(exact)MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
  return runCatching{
-  if(Build.VERSION.SDK_INT>=27)getScaledFrameAtTime(ms*1000,option,384,216)
+  if(Build.VERSION.SDK_INT>=27)getScaledFrameAtTime(ms*1000,option,width,height)
   else getFrameAtTime(ms*1000,option)?.let{frame->
-   val ratio=minOf(384f/frame.width,216f/frame.height,1f)
+   val ratio=minOf(width.toFloat()/frame.width,height.toFloat()/frame.height,1f)
    Bitmap.createScaledBitmap(frame,(frame.width*ratio).roundToInt().coerceAtLeast(1),
     (frame.height*ratio).roundToInt().coerceAtLeast(1),true).also{if(it!==frame)frame.recycle()}
   }

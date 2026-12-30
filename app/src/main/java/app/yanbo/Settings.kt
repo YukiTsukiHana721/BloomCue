@@ -22,7 +22,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.activity.compose.*
 import android.net.Uri
 import kotlinx.coroutines.*
-import java.time.LocalDate
 
 @Composable fun Settings(d:Library,mode:String,change:(String)->Unit){
  val context=LocalContext.current
@@ -36,8 +35,8 @@ import java.time.LocalDate
  Column(Modifier.verticalScroll(rememberScrollState())){
   Heading("设置")
   section("学习"){
-   Line("考研目标日期",d.targetDate.ifEmpty{"选择日期"}){
-    val day=d.targetDate.takeIf{it.isNotEmpty()}?.let(LocalDate::parse)?:d.today
+   Line("考研目标日期",targetDay(d.targetDate)?.toString()?:"选择日期"){
+    val day=targetDay(d.targetDate)?:d.today
     android.app.DatePickerDialog(context,{_,year,month,dayOfMonth->
      d.targetDate=pickerDate(year,month,dayOfMonth).toString()
     },day.year,day.monthValue-1,day.dayOfMonth).show()

@@ -27,7 +27,6 @@ import android.net.Uri
 import kotlinx.coroutines.*
 import android.os.Bundle
 import android.widget.Toast
-import android.media.MediaMetadataRetriever
 import androidx.activity.*
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.lazy.grid.*
@@ -57,7 +56,7 @@ class MainActivity:ComponentActivity(){
  override fun onStart(){super.onStart();db.refreshSaying();db.updates.checkIfDue()}
  override fun onStop(){launching=false;super.onStop()}
  override fun onResume(){super.onResume();foreground=true;db.date()}
- override fun onPause(){foreground=false;super.onPause()}
+ override fun onPause(){foreground=false;db.flushStats();super.onPause()}
  override fun onCreate(state:Bundle?){
   super.onCreate(state);enableEdgeToEdge()
   launching=state==null && android.animation.ValueAnimator.areAnimatorsEnabled()
@@ -69,14 +68,15 @@ class MainActivity:ComponentActivity(){
    val colors=remember(journal,dark){journal.scheme(dark)}
    CompositionLocalProvider(LocalJournal provides journal){
    MaterialTheme(colorScheme=colors){
-    var playing by remember{mutableStateOf("")}
-    var tab by remember{mutableIntStateOf(0)}
-    var page by remember{mutableStateOf<String?>(null)}
+    var playing by rememberSaveable{mutableStateOf("")}
+    var tab by rememberSaveable{mutableIntStateOf(0)}
+    var page by rememberSaveable{mutableStateOf<String?>(null)}
     var selected by remember{mutableStateOf(emptySet<String>())}
     var edit by remember{mutableStateOf<String?>(null)}
     var target by rememberSaveable{mutableStateOf("")}
     var scanning by rememberSaveable{mutableStateOf(false)}
-    var all by remember{mutableStateOf(false)}
+    var all by rememberSaveable{mutableStateOf(false)}
+    DeleteApproval(d.deletion){selected=emptySet()}
     val picker=rememberLauncherForActivityResult(OpenMultipleDocuments()){if(it.isNotEmpty())d.importDocuments(it,target)}
     LaunchedEffect(Unit){while(true){delay(30000);d.date()}}
     LaunchedEffect(d.notice){if(d.notice!=""){Toast.makeText(this@MainActivity,d.notice,Toast.LENGTH_SHORT).show();d.notice=""}}
@@ -257,14 +257,12 @@ class MainActivity:ComponentActivity(){
 fun Modifier.watchedShade(done:Boolean):Modifier=
  if(done)clip(RoundedCornerShape(16.dp)).background(Color(0x24888890)) else this
 
-@Composable fun Thumbnail(c:Clip,m:Modifier,framed:Boolean=false){
+@Composable fun Thumbnail(c:Clip,modifier:Modifier,framed:Boolean=false){
  val ctx=LocalContext.current
- val bmp by produceState<android.graphics.Bitmap?>(null,c.id){
-  value=withContext(Dispatchers.IO){runCatching{MediaMetadataRetriever().run{
-   try{setDataSource(ctx,Uri.parse(c.id));getScaledFrameAtTime(1000000,2,720,405)}finally{release()}
-  }}.getOrNull()}
- }
- Box(m.clip(if(framed)RectangleShape else RoundedCornerShape(18.dp)).background(Color(0xff46333c)),contentAlignment=Alignment.Center){
+ val bmp by key(c.source,framed){produceState<android.graphics.Bitmap?>(null){
+  value=thumbnail(ctx.applicationContext,c.source,framed)
+ }}
+ Box(modifier.clip(if(framed)RectangleShape else RoundedCornerShape(18.dp)).background(Color(0xff46333c)),contentAlignment=Alignment.Center){
   bmp?.let{Image(it.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)}
   if(c.done)Box(Modifier.matchParentSize().background(Color(0x73535760)))
   Icon(BloomIcons.PlayCircle,"播放",Modifier.fillMaxHeight(.35f).aspectRatio(1f),tint=Color.White)

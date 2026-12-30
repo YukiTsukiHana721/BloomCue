@@ -1,5 +1,6 @@
 package app.yanbo
 
+import android.text.format.Formatter
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -53,21 +54,21 @@ private fun install(context:Context,apk:File){
 @Composable fun UpdateDialog(updates:AppUpdates){
  val release=updates.available?:return
  val context=LocalContext.current
- val apk=updates.installer?.takeIf{it.isFile}
+ val apk=updates.installer
  AlertDialog(onDismissRequest=updates::dismiss,
   title={Text("发现新版本 "+release.version)},
   text={
    Column{
-    Text("BloomCue  ·  "+(release.bytes/1024/1024)+" MB")
+    Text("BloomCue  ·  "+Formatter.formatShortFileSize(context,release.bytes))
     Text(updates.status)
     TextButton({openLink(context,"$REPO_URL/releases/tag/"+release.tag)}){Text("查看发布说明")}
    }
   },
   confirmButton={
-   TextButton({if(apk==null)updates.download() else install(context,apk)},enabled=!updates.busy){
+   TextButton({if(apk==null)updates.download() else updates.installVerified{install(context,it)}},enabled=!updates.busy){
     Text(if(apk==null)"下载更新" else "安装更新")
    }
   },
-  dismissButton={TextButton(updates::dismiss,enabled=!updates.busy){Text("稍后")}}
+  dismissButton={TextButton(updates::dismiss){Text(if(updates.busy)"取消" else "稍后")}}
  )
 }
